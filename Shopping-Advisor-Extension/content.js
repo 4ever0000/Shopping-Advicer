@@ -108,6 +108,17 @@
   let startX = 0, startY = 0;
   let initialLeft = 0, initialTop = 0;
   let hasMoved = false;
+  let currentStatus = "WISHLIST"; // Defolt olaraq Alacaqlarım rejimi
+
+  // Sub-Tab keçid hadisələri (Wishlist <-> Purchased)
+  document.addEventListener("click", (e) => {
+    if (e.target.classList.contains("sa-subtab-btn")) {
+      document.querySelectorAll(".sa-subtab-btn").forEach((btn) => btn.classList.remove("active"));
+      e.target.classList.add("active");
+      currentStatus = e.target.getAttribute("data-status");
+      fetchAndDisplaySavedProducts();
+    }
+  });
 
   floatBtn.addEventListener("mousedown", (e) => {
     isDraggingBtn = true;
@@ -123,7 +134,7 @@
     floatBtn.style.bottom = "auto";
     floatBtn.style.left = initialLeft + "px";
     floatBtn.style.top = initialTop + "px";
-    
+
     e.preventDefault();
   });
 
@@ -229,20 +240,26 @@
       </div>
     </div>
 
-    <!-- 2. Yadda Saxlanılanlar Bölməsi (Baku Electronics Stilində Layout) -->
-    <div id="sa-saved-view" class="sa-view-container" style="display: none;">
-      <div id="sa-saved-layout">
-        <!-- Sol Tərəf: Kateqoriyalar Sidebar -->
-        <div id="sa-categories-sidebar">
-          <div class="sa-sidebar-header">Kateqoriyalar</div>
-          <ul id="sa-categories-list"></ul>
-        </div>
-        <!-- Sağ Tərəf: Məhsul Kartları Grid -->
-        <div id="sa-saved-products-grid">
-          <div class="sa-empty-state">Hələ ki, yadda saxlanılan məhsul yoxdur.</div>
-        </div>
-      </div>
+    <!-- 2. Yadda Saxlanılanlar Bölməsi (Tab Keçidli Layout) -->
+<div id="sa-saved-view" class="sa-view-container" style="display: none;">
+  <!-- Yuxarı Sub-Tab (Wishlist vs Purchased) -->
+  <div class="sa-saved-tabs">
+    <button id="sa-subtab-wishlist" class="sa-subtab-btn active" data-status="WISHLIST">📌 Alacaqlarım</button>
+    <button id="sa-subtab-purchased" class="sa-subtab-btn" data-status="PURCHASED">✅ Aldıqlarım & Qeydlərim</button>
+  </div>
+
+  <div id="sa-saved-layout">
+    <!-- Sol Tərəf: Kateqoriyalar Sidebar -->
+    <div id="sa-categories-sidebar">
+      <div class="sa-sidebar-header">Kateqoriyalar</div>
+      <ul id="sa-categories-list"></ul>
     </div>
+    <!-- Sağ Tərəf: Məhsul Kartları Grid -->
+    <div id="sa-saved-products-grid">
+      <div class="sa-empty-state">Hələ ki, yadda saxlanılan məhsul yoxdur.</div>
+    </div>
+  </div>
+</div>
     <!-- Ölçünü Dəyişdirmə Tutacağı (Resize Handle) -->
     <div id="sa-resize-handle"></div>
   `;
@@ -278,25 +295,25 @@
   });
 
   // Token Yoxlanışı Və Arayüzün Açılması
- // Token Yoxlanışı Və Arayüzün Açılması
   function checkAuthAndInit() {
     chrome.storage.local.get(["sa_user_token"], (result) => {
       if (result.sa_user_token) {
-        authToken = result.sa_user_token;
+        authToken = result.sa_user_token; // <--- ÇATISHAN HISSƏ: Token dəyişənini yeniləyirik
         authView.style.display = "none";
         searchView.style.display = "flex";
         savedView.style.display = "none";
-        
-        // Tab düğmelerini görünür yap
+
+        // Tab düymələrini görünür et
         document.querySelector(".sa-header-tabs").style.display = "flex";
         logoutBtn.style.display = "inline-block";
         clearBtn.style.display = "flex";
       } else {
+        authToken = null;
         authView.style.display = "flex";
         searchView.style.display = "none";
         savedView.style.display = "none";
-        
-        // Giriş yapılmamışsa tabları ve temizleme butonunu gizle
+
+        // Giriş edilməyibsə tabları və təmizləmə düyməsini gizlət
         document.querySelector(".sa-header-tabs").style.display = "none";
         logoutBtn.style.display = "none";
         clearBtn.style.display = "none";
@@ -305,6 +322,7 @@
   }
 
   // Giriş (Login) Sorğusu
+ // Giriş (Login) Sorğusu
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     authError.style.display = "none";
@@ -322,6 +340,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "E-poçt və ya şifrə yanlışdır!");
 
+      authToken = data.token; // <--- ÇATISHAN HISSƏ: Tokeni dərhal yaddaşa yazırıq
       chrome.storage.local.set({ sa_user_token: data.token }, () => {
         checkAuthAndInit();
       });
@@ -360,13 +379,13 @@
   });
 
 
- // Form alanlarını sıfırlama və tarixçəni təmizləmə funksiyası
+  // Form alanlarını sıfırlama və tarixçəni təmizləmə funksiyası
   function resetAuthForms() {
     loginForm.reset();
     registerForm.reset();
     authError.style.display = "none";
     authError.textContent = "";
-    
+
     // Varsayılan olaraq Giriş Yap tabını aktiv et
     authTabLogin.click();
   }
@@ -485,61 +504,168 @@
     }
   }
 
-  
- 
-// Yadda Saxlanılan Məhsulları Sol Kateqoriyaya Uyğun Gətirmək
+
+
+  // Yadda Saxlanılan Məhsulları Status və Kateqoriyaya Uyğun Gətirmək
+ // Yadda Saxlanılan Məhsulları Status və Kateqoriyaya Uyğun Gətirmək
   async function fetchAndDisplaySavedProducts() {
-    const url = currentSelectedCategoryId
-      ? `http://localhost:8081/api/saved-products/category/${currentSelectedCategoryId}`
-      : "http://localhost:8081/api/saved-products";
+    let url = `http://localhost:8081/api/saved-products?status=${currentStatus}`;
+    if (currentSelectedCategoryId) {
+      url += `&categoryId=${currentSelectedCategoryId}`;
+    }
 
     try {
       const res = await fetch(url, {
         headers: { "Authorization": `Bearer ${authToken}` }
       });
-      const products = await res.json();
 
-      if (!products || products.length === 0) {
-        savedProductsGrid.innerHTML = `<div class="sa-empty-state">Bu kateqoriyada yadda saxlanılan məhsul tapılmadı.</div>`;
+      // 1. Yalnız dəqiq 401 olduqda tokeni sil (403 və ya digər statuslarda tokeni SİLMƏ)
+      if (res.status === 401) {
+        console.warn("Sessiya müddəti bitib. Yenidən giriş tələb olunur.");
+        chrome.storage.local.remove(["sa_user_token"], () => {
+          authToken = null;
+          checkAuthAndInit();
+        });
         return;
       }
 
-      savedProductsGrid.innerHTML = products
-        .map(
-          (prod) => `
-        <div class="sa-saved-card">
-          <button class="sa-delete-saved-btn" data-id="${prod.id}" title="Məhsulu sil">&times;</button>
-          <img src="${esc(safeUrl(prod.imageUrl, ""))}" alt="${esc(prod.customTitle)}" referrerpolicy="no-referrer"/>
-          <div class="sa-saved-card-body">
-            <div class="sa-saved-card-title">${esc(prod.customTitle)}</div>
-            ${prod.price ? `<div class="sa-saved-card-price">🏷️ ${esc(prod.price)} AZN</div>` : ""}
-            <span class="sa-saved-card-badge">${esc(prod.categoryName || "Ümumi")}</span>
-            ${prod.note ? `<div class="sa-saved-card-note"><b>Niyə almaq istəyirəm:</b> ${esc(prod.note)}</div>` : ""}
-            <a href="${esc(safeUrl(prod.sourceUrl, "#"))}" target="_blank" rel="noopener noreferrer" class="sa-card-link">Səhifəyə Keç ➔</a>
-          </div>
-        </div>
-      `
-        )
-        .join("");
+      if (!res.ok) {
+        savedProductsGrid.innerHTML = `<div class="sa-empty-state">Məhsulları yükləyərkən server xətası baş verdi (HTTP ${res.status}).</div>`;
+        return;
+      }
 
-      // Silmə Düymələrinin Məntiqi
-      document.querySelectorAll(".sa-delete-saved-btn").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const id = e.target.getAttribute("data-id");
-          if (confirm("Bu məhsulu yadda saxlanılanlardan silmək istəyirsiniz?")) {
-            await fetch(`http://localhost:8081/api/saved-products/${id}`, { 
-              method: "DELETE",
-              headers: { "Authorization": `Bearer ${authToken}` }
-            });
-            fetchAndDisplaySavedProducts();
-          }
-        });
-      });
+      // 2. Mətni oxu və boş olub-olmadığını yoxla
+      const text = await res.text();
+      if (!text || !text.trim()) {
+        savedProductsGrid.innerHTML = `<div class="sa-empty-state">Bu bölmədə məhsul tapılmadı.</div>`;
+        return;
+      }
+
+      // 3. Təhlükəsiz JSON parse
+      const products = JSON.parse(text);
+
+      if (!products || !Array.isArray(products) || products.length === 0) {
+        savedProductsGrid.innerHTML = `<div class="sa-empty-state">Bu bölmədə məhsul tapılmadı.</div>`;
+        return;
+      }
+
+      savedProductsGrid.innerHTML = products.map((prod) => renderProductCard(prod)).join("");
+
+      // Hadisə dinləyicilərini əlaqələndir
+      attachProductCardEvents();
     } catch (err) {
       console.error("Yadda saxlanılan məhsullar yüklənərkən xəta:", err);
+      savedProductsGrid.innerHTML = `<div class="sa-empty-state">Məhsullar yüklənərkən xəta baş verdi.</div>`;
     }
   }
 
+  // Kart İnterfeysinin Dinamik Hazırlanması (WISHLIST və PURCHASED üçün fərqli görünüş)
+function renderProductCard(prod) {
+  const isPurchased = prod.status === "PURCHASED";
+  
+  // Ulduz reytinqinin hazırlanması (1-5)
+  let starsHtml = "";
+  if (isPurchased) {
+    const rating = prod.rating || 0;
+    starsHtml = `<div class="sa-star-rating" data-id="${prod.id}">`;
+    for (let i = 1; i <= 5; i++) {
+      starsHtml += `<span class="sa-star ${i <= rating ? "active" : ""}" data-value="${i}">★</span>`;
+    }
+    starsHtml += `</div>`;
+  }
+
+  return `
+    <div class="sa-saved-card" data-id="${prod.id}">
+      <button class="sa-delete-saved-btn" data-id="${prod.id}" title="Sil">&times;</button>
+      <img src="${esc(safeUrl(prod.imageUrl, ""))}" alt="${esc(prod.customTitle)}" referrerpolicy="no-referrer"/>
+      <div class="sa-saved-card-body">
+        <div class="sa-saved-card-title">${esc(prod.customTitle)}</div>
+        ${prod.price ? `<div class="sa-saved-card-price">🏷️ ${esc(prod.price)} AZN</div>` : ""}
+        <span class="sa-saved-card-badge">${esc(prod.categoryName || "Ümumi")}</span>
+        
+        ${!isPurchased ? `
+          ${prod.note ? `<div class="sa-saved-card-note"><b>Niyə almaq istəyirəm:</b> ${esc(prod.note)}</div>` : ""}
+          <button class="sa-mark-purchased-btn" data-id="${prod.id}">✅ Aldım (Qeydlərə keçir)</button>
+        ` : `
+          ${starsHtml}${prod.tags ? `<div class="sa-tags-wrapper"><span class="sa-tag-badge">${esc(prod.tags)}</span></div>` : ""}
+          <textarea class="sa-card-review-input" placeholder="Məhsul haqqında şəxsi rəyiniz...">${esc(prod.userReview || "")}</textarea>
+          <input type="text" class="sa-card-tags-input" placeholder="#Bəyəndiklərim, #TövsiyəEdirəm" value="${esc(prod.tags || "")}" />
+          <div class="sa-card-review-actions">
+            <button class="sa-save-review-btn" data-id="${prod.id}">💾 Qeydi Yadda Saxla</button>
+          </div>
+        `}
+        <a href="${esc(safeUrl(prod.sourceUrl, "#"))}" target="_blank" rel="noopener noreferrer" class="sa-card-link">Səhifəyə Keç ➔</a>
+      </div>
+    </div>
+  `;
+}
+
+// Kart üzərindəki düymələrin (Aldım, Qeydi Yadda Saxla, Ulduz seçimi, Sil) hadisələri
+function attachProductCardEvents() {
+  // Silmə
+  document.querySelectorAll(".sa-delete-saved-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      const id = e.target.getAttribute("data-id");
+      if (confirm("Bu məhsulu silmək istəyirsiniz?")) {
+        await fetch(`http://localhost:8081/api/saved-products/${id}`, {
+          method: "DELETE",
+          headers: { "Authorization": `Bearer ${authToken}` }
+        });
+        fetchAndDisplaySavedProducts();
+      }
+    });
+  });
+
+  // "Aldım" düyməsinə kliklədikdə (WISHLIST -> PURCHASED)
+  document.querySelectorAll(".sa-mark-purchased-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      const id = e.target.getAttribute("data-id");
+      await fetch(`http://localhost:8081/api/saved-products/${id}/status?status=PURCHASED`, {
+        method: "PATCH",
+        headers: { "Authorization": `Bearer ${authToken}` }
+      });
+      fetchAndDisplaySavedProducts();
+    });
+  });
+
+  // Ulduz seçimi (1-5)
+  document.querySelectorAll(".sa-star").forEach((star) => {
+    star.addEventListener("click", (e) => {
+      const parent = e.target.closest(".sa-star-rating");
+      const val = parseInt(e.target.getAttribute("data-value"));
+      parent.querySelectorAll(".sa-star").forEach((s, idx) => {
+        if (idx < val) s.classList.add("active");
+        else s.classList.remove("active");
+      });
+      parent.setAttribute("data-selected-rating", val);
+    });
+  });
+
+  // Rəy və Təqləri Saxlamaq
+  document.querySelectorAll(".sa-save-review-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      const card = e.target.closest(".sa-saved-card");
+      const id = e.target.getAttribute("data-id");
+      const reviewText = card.querySelector(".sa-card-review-input").value.trim();
+      const tagsText = card.querySelector(".sa-card-tags-input").value.trim();
+      const ratingEl = card.querySelector(".sa-star-rating");
+      const ratingVal = ratingEl ? ratingEl.getAttribute("data-selected-rating") : null;
+
+      let queryParams = [];
+      if (ratingVal) queryParams.push(`rating=${ratingVal}`);
+      if (reviewText) queryParams.push(`userReview=${encodeURIComponent(reviewText)}`);
+      if (tagsText) queryParams.push(`tags=${encodeURIComponent(tagsText)}`);
+
+      await fetch(`http://localhost:8081/api/saved-products/${id}/review?${queryParams.join("&")}`, {
+        method: "PUT",
+        headers: { "Authorization": `Bearer ${authToken}` }
+      });
+      alert("Şəxsi qeydiniz uğurla yadda saxlanıldı!");
+      fetchAndDisplaySavedProducts();
+    });
+  });
+}
+  // Məhsulu Bazaya (Java Spring Boot-a) Saxlayan "Yadda Saxla" Klik Hadisəsi
   // Məhsulu Bazaya (Java Spring Boot-a) Saxlayan "Yadda Saxla" Klik Hadisəsi
   dropSaveBtn.addEventListener("click", async () => {
     const title = previewTitle.value.trim();
@@ -548,23 +674,40 @@
       return;
     }
 
+    // Token kontrolü
+    if (!authToken) {
+      alert("Sessiya müddəti bitib. Xahiş olunur yenidən giriş edin!");
+      checkAuthAndInit();
+      return;
+    }
+
     let finalCategory = previewCategorySelect.value;
     if (finalCategory === "__NEW__") {
       finalCategory = previewNewCategoryInput.value.trim();
+    }
+
+    // Sayfadan fiyatı otomatik çekme denemesi (örn: "11.00 AZN" -> 11.00)
+    let priceVal = null;
+    const priceEl = document.querySelector(".product-price, .price, [data-price]");
+    if (priceEl) {
+      const rawPrice = priceEl.textContent.replace(/[^0-9.,]/g, "").replace(",", ".");
+      priceVal = parseFloat(rawPrice) || null;
     }
 
     const payload = {
       customTitle: title,
       imageUrl: previewImg.src,
       sourceUrl: window.location.href,
+      price: priceVal,
       note: previewNoteInput.value.trim(),
       categoryName: finalCategory || "Ümumi",
+      status: "WISHLIST"
     };
 
     try {
       const res = await fetch("http://localhost:8081/api/saved-products", {
         method: "POST",
-        headers: { 
+        headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${authToken}`
         },
@@ -577,15 +720,24 @@
         previewNewCategoryInput.value = "";
         previewNewCategoryInput.style.display = "none";
         appendMessage(`✅ <b>"${esc(title)}"</b> uğurla Yadda Saxlanılanlara əlavə edildi!`, "bot");
+      } else if (res.status === 401) {
+        // Yalnız token həqiqətən etibarsızdırsa girişə qaytar
+        alert("Sessiya müddəti bitib. Xahiş olunur yenidən giriş edin.");
+        chrome.storage.local.remove(["sa_user_token"], () => {
+          authToken = null;
+          checkAuthAndInit();
+        });
       } else {
-        alert("Xəta baş verdi, yenidən cəhd edin.");
+        // 403, 500 və s.: tokeni silmə, real xətanı göstər
+        const errText = await res.text().catch(() => "");
+        console.error("Yadda saxlama xətası:", res.status, errText);
+        alert(`Server xətası (HTTP ${res.status}). Detallar üçün brauzer konsoluna baxın.`);
       }
     } catch (err) {
       console.error("Saxlama zamanı xəta:", err);
       alert("Serverlə əlaqə qurularkən xəta yarandı.");
     }
   });
-
   let isSearching = false;
 
   function saveHistory() {
@@ -633,14 +785,14 @@
     }
   });
 
-  
+
 
   closeBtn.addEventListener("click", () => {
     chatWindow.style.display = "none";
   });
 
-  
- // Tarixçəni Təmizləmə Düyməsinin Animasiyalı Məntiqi
+
+  // Tarixçəni Təmizləmə Düyməsinin Animasiyalı Məntiqi
   clearBtn.addEventListener("click", () => {
     clearBtn.classList.add("sa-trash-shake");
     setTimeout(() => clearBtn.classList.remove("sa-trash-shake"), 500);
@@ -795,7 +947,7 @@
     chatWindow.classList.remove("sa-drag-over");
   });
 
-chatWindow.addEventListener("drop", (e) => {
+  chatWindow.addEventListener("drop", (e) => {
     e.preventDefault();
     e.stopPropagation();
     chatWindow.classList.remove("sa-drag-over");
@@ -861,10 +1013,10 @@ chatWindow.addEventListener("drop", (e) => {
     if (titleToSearch) {
       // 1. Məhsulun adını əsas inputa yazırıq
       productInput.value = titleToSearch;
-      
+
       // 2. Ön baxış kartını gizlədirik
       dropPreview.style.display = "none";
-      
+
       // 3. Əsas axtarış funksiyasını çağıraraq API-yə (Java backend-ə) sorğunu atırıq
       performSearch();
     }
@@ -877,36 +1029,36 @@ chatWindow.addEventListener("drop", (e) => {
     }
   });
 
- 
-function getPageProductImage() {
-  
-  const ogImage = document.querySelector('meta[property="og:image"], meta[name="og:image"]');
-  if (ogImage && ogImage.content) {
-    return ogImage.content;
+
+  function getPageProductImage() {
+
+    const ogImage = document.querySelector('meta[property="og:image"], meta[name="og:image"]');
+    if (ogImage && ogImage.content) {
+      return ogImage.content;
+    }
+
+
+    const jsonLdScripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (const script of jsonLdScripts) {
+      try {
+        const data = JSON.parse(script.textContent);
+        if (data.image) {
+          return Array.isArray(data.image) ? data.image[0] : data.image;
+        }
+      } catch (e) { }
+    }
+
+
+    const images = Array.from(document.querySelectorAll("img"));
+    const mainImg = images.find((img) => img.width > 200 && img.height > 200);
+    if (mainImg && mainImg.src) {
+      return mainImg.src;
+    }
+
+    return "";
   }
 
- 
-  const jsonLdScripts = document.querySelectorAll('script[type="application/ld+json"]');
-  for (const script of jsonLdScripts) {
-    try {
-      const data = JSON.parse(script.textContent);
-      if (data.image) {
-        return Array.isArray(data.image) ? data.image[0] : data.image;
-      }
-    } catch (e) {}
-  }
-
-  
-  const images = Array.from(document.querySelectorAll("img"));
-  const mainImg = images.find((img) => img.width > 200 && img.height > 200);
-  if (mainImg && mainImg.src) {
-    return mainImg.src;
-  }
-
-  return "";
-}
-
-// ===================================================================
+  // ===================================================================
   // Pəncərə Ölçüsünün Sürüşdürülərək Dəyişdirilməsi (Resize Handle)
   // ===================================================================
   const resizeHandle = document.getElementById("sa-resize-handle");

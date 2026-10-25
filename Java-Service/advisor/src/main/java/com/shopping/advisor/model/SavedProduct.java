@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "saved_products")
@@ -34,11 +35,32 @@ public class SavedProduct {
     @JoinColumn(name = "category_id")
     private Category category; // Aid olduğu kateqoriya
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private ProductStatus status = ProductStatus.WISHLIST; // WISHLIST və ya PURCHASED
+
+    private Integer rating; // 1-5 ulduz arası qiymətləndirmə (Aldıqlarım üçün)
+
+    @Column(columnDefinition = "TEXT")
+    private String userReview; // Məhsul haqqında şəxsi rəy/qeyd
+
+    private String tags; // Təqlər (məsələn: "#Bəyəndiklərim, #TövsiyəEdirəm")
+
+    @Column(unique = true)
+    private String shareToken; // Rəyi paylaşmaq üçün UUID token
+
+
     private LocalDateTime createdAt;
 
     @PrePersist
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
+        if (this.status == null) {
+            this.status = ProductStatus.WISHLIST;
+        }
+        if (this.shareToken == null) {
+            this.shareToken = UUID.randomUUID().toString();
+        }
     }
 
     @ManyToOne(fetch = FetchType.LAZY)

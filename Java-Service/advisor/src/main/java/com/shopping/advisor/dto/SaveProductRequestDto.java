@@ -1,5 +1,6 @@
 package com.shopping.advisor.dto;
 
+import com.shopping.advisor.model.ProductStatus;
 import lombok.Data;
 import java.math.BigDecimal;
 
@@ -11,4 +12,9 @@ public class SaveProductRequestDto {
     private BigDecimal price;
     private String note;
     private String categoryName;
+
+    private ProductStatus status; 
+    private Integer rating;        
+    private String userReview;    
+    private String tags;         
 }

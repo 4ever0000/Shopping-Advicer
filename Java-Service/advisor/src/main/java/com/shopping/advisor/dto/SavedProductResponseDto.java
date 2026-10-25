@@ -4,6 +4,8 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import com.shopping.advisor.model.ProductStatus;
+
 @Data
 public class SavedProductResponseDto {
     private Long id;
@@ -15,4 +17,10 @@ public class SavedProductResponseDto {
     private String categoryName;
     private Long categoryId;
     private LocalDateTime createdAt;
+
+    private ProductStatus status;
+    private Integer rating;
+    private String userReview;
+    private String tags;
+    private String shareToken;
 }
