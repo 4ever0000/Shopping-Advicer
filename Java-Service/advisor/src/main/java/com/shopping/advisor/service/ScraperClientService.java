@@ -18,9 +18,8 @@ import java.util.Map;
 public class ScraperClientService {
 
     private final RestTemplate restTemplate = new RestTemplate();
-    private static final String PYTHON_SERVICE_URL = "http://python-service:8000/search";
-
-    // Metod imzasını və requestBody hissəsini aşağıdakı kimi dəyişin:
+    private static final String PYTHON_SEARCH_URL = "http://python-service:8000/search";
+    private static final String PYTHON_SCRAPE_URL = "http://python-service:8000/scrape-url";
 
     public List<ScraperResponseDto> getPricesFromScraper(String keyword, String currentUrl) {
 
@@ -32,11 +31,11 @@ public class ScraperClientService {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
 
-        HttpEntity<Map<String, String>> entity = new HttpEntity<>(requestBody, headers);
+        HttpEntity<Object> entity = new HttpEntity<>(requestBody, headers);
 
         try {
             ResponseEntity<List<ScraperResponseDto>> response = restTemplate.exchange(
-                    PYTHON_SERVICE_URL,
+                    PYTHON_SEARCH_URL,
                     HttpMethod.POST,
                     entity,
                     new ParameterizedTypeReference<List<ScraperResponseDto>>() {
@@ -45,6 +44,34 @@ public class ScraperClientService {
         } catch (Exception e) {
             System.err.println("[ScraperClient] Python servisi ilə əlaqə xətası: " + e.getMessage());
             return List.of();
+        }
+    }
+
+    // --- TƏK MƏHSUL LİNKİNİN CARİ QİYMƏTİNİ YOXLA ---
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> scrapeProductUrl(String productUrl) {
+        if (productUrl == null || productUrl.isBlank()) {
+            return Map.of();
+        }
+
+        Map<String, String> requestBody = new HashMap<>();
+        requestBody.put("url", productUrl);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        HttpEntity<Object> entity = new HttpEntity<>(requestBody, headers);
+
+        try {
+            Map<String, Object> responseBody = restTemplate.postForObject(
+                    PYTHON_SCRAPE_URL,
+                    entity,
+                    Map.class
+            );
+            return responseBody != null ? responseBody : Map.of();
+        } catch (Exception e) {
+            System.err.println("[ScraperClient] URL qiymət yoxlama xətası (" + productUrl + "): " + e.getMessage());
+            return Map.of();
         }
     }
 }

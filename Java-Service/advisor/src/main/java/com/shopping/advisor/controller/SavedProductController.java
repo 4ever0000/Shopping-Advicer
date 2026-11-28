@@ -3,12 +3,15 @@ package com.shopping.advisor.controller;
 import com.shopping.advisor.dto.SaveProductRequestDto;
 import com.shopping.advisor.dto.SavedProductResponseDto;
 import com.shopping.advisor.model.Category;
+import com.shopping.advisor.model.PriceHistory;
 import com.shopping.advisor.model.ProductStatus;
 import com.shopping.advisor.service.SavedProductService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/saved-products")
@@ -52,7 +55,7 @@ public class SavedProductController {
     // 4. Məhsulun statusunu yenilə (WISHLIST <-> PURCHASED)
     @PatchMapping("/{id}/status")
     public ResponseEntity<SavedProductResponseDto> updateStatus(
-            @PathVariable Long id, 
+            @PathVariable Long id,
             @RequestParam ProductStatus status) {
         return ResponseEntity.ok(savedProductService.updateProductStatus(id, status));
     }
@@ -117,5 +120,54 @@ public class SavedProductController {
         String imageUrl = (String) body.get("imageUrl");
         Long categoryId = body.get("categoryId") != null ? Long.valueOf(body.get("categoryId").toString()) : null;
         return ResponseEntity.ok(savedProductService.placeDecorOnShelf(title, imageUrl, categoryId));
+    }
+
+    // --- 13-16. ENDİRİM VƏ STOK BİLDİRİŞİ ENDPOINT-LƏRİ ---
+
+    // Endirimə düşən və ya stoka qayıdan məhsulların siyahısı
+    @GetMapping("/discounts")
+    public ResponseEntity<List<SavedProductResponseDto>> getDiscountedWishlist() {
+        return ResponseEntity.ok(savedProductService.getPriceDrops());
+    }
+
+    // Oxunmamış endirim/stok bildirişlərinin sayı
+    @GetMapping("/discounts/count")
+    public ResponseEntity<?> getDiscountCount() {
+        return ResponseEntity.ok(Map.of("count", savedProductService.getUnreadDiscountCount()));
+    }
+
+    // Tək məhsulun bildirişini bağla (oxundu et)
+    @PatchMapping("/{id}/dismiss-alert")
+    public ResponseEntity<SavedProductResponseDto> dismissAlert(@PathVariable Long id) {
+        return ResponseEntity.ok(savedProductService.dismissPriceAlert(id));
+    }
+
+    // Bütün bildirişləri bağla
+    @PatchMapping("/dismiss-all-alerts")
+    public ResponseEntity<Void> dismissAllAlerts() {
+        savedProductService.dismissAllPriceAlerts();
+        return ResponseEntity.ok().build();
+    }
+
+    // --- 17-18. HƏDƏF QİYMƏT, STOK İZLƏMƏ VƏ QİYMƏT TARİXÇƏSİ ---
+
+    // Hədəf qiyməti və ya "Stoka düşəndə xəbər ver" seçimini yenilə
+    @PatchMapping("/{id}/alert-settings")
+    public ResponseEntity<SavedProductResponseDto> updateAlertSettings(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> body) {
+        BigDecimal targetPrice = (body.get("targetPrice") != null && !body.get("targetPrice").toString().isBlank())
+                ? new BigDecimal(body.get("targetPrice").toString())
+                : null;
+        Boolean notifyWhenInStock = body.get("notifyWhenInStock") != null
+                ? Boolean.valueOf(body.get("notifyWhenInStock").toString())
+                : null;
+        return ResponseEntity.ok(savedProductService.updateAlertSettings(id, targetPrice, notifyWhenInStock));
+    }
+
+    // Məhsulun qiymət tarixçəsini gətir (qrafik və saxta endirim filtri üçün)
+    @GetMapping("/{id}/price-history")
+    public ResponseEntity<List<PriceHistory>> getPriceHistory(@PathVariable Long id) {
+        return ResponseEntity.ok(savedProductService.getPriceHistory(id));
     }
 }

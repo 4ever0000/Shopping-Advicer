@@ -53,3 +53,15 @@ async def search_competitors(body: dict | None = Body(default=None)):
     results = await scraper.search_all(str(query_text).strip(), current_url)
     print(f"[DEBUG] Ümumi nəticə sayı: {len(results)} -> {results}")
     return results
+
+@app.post("/scrape-url")
+async def scrape_single_product_url(body: dict | None = Body(default=None)):
+    body = body or {}
+    target_url = str(body.get("url") or body.get("product_url") or "").strip()
+    if not target_url:
+        return {}
+
+    print(f"[DEBUG URL CHECK] Qiymət yoxlanılır: {target_url}")
+    result = await scraper.scrape_single_url(target_url)
+    print(f"[DEBUG URL CHECK] Nəticə: {result}")
+    return result

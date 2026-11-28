@@ -14,4 +14,8 @@ public interface SavedProductRepository extends JpaRepository<SavedProduct, Long
     List<SavedProduct> findByOnShelfTrueOrderByShelfOrderAscCreatedAtAsc();
     List<SavedProduct> findByCategoryIdAndOnShelfTrueOrderByShelfOrderAscCreatedAtAsc(Long categoryId);
     List<SavedProduct> findByIsDecorTrueAndOnShelfFalseOrderByCreatedAtDesc();
+
+    List<SavedProduct> findByStatusAndIsDecorFalse(ProductStatus status);
+    List<SavedProduct> findByStatusAndPriceDroppedTrueAndIsDecorFalse(ProductStatus status);
+    long countByStatusAndPriceDroppedTrueAndIsDecorFalse(ProductStatus status);
 }

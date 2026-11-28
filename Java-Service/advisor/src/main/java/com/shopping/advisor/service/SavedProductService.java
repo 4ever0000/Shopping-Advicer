@@ -3,13 +3,18 @@ package com.shopping.advisor.service;
 import com.shopping.advisor.dto.SaveProductRequestDto;
 import com.shopping.advisor.dto.SavedProductResponseDto;
 import com.shopping.advisor.model.Category;
+import com.shopping.advisor.model.PriceHistory;
 import com.shopping.advisor.model.ProductStatus;
 import com.shopping.advisor.model.SavedProduct;
 import com.shopping.advisor.repository.CategoryRepository;
+import com.shopping.advisor.repository.PriceHistoryRepository;
 import com.shopping.advisor.repository.SavedProductRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -22,16 +27,21 @@ public class SavedProductService {
 
     private final SavedProductRepository savedProductRepository;
     private final CategoryRepository categoryRepository;
+    private final PriceHistoryRepository priceHistoryRepository;
 
-    public SavedProductService(SavedProductRepository savedProductRepository, CategoryRepository categoryRepository) {
+    public SavedProductService(
+            SavedProductRepository savedProductRepository,
+            CategoryRepository categoryRepository,
+            PriceHistoryRepository priceHistoryRepository) {
         this.savedProductRepository = savedProductRepository;
         this.categoryRepository = categoryRepository;
+        this.priceHistoryRepository = priceHistoryRepository;
     }
 
     @Transactional
     public SavedProductResponseDto saveProduct(SaveProductRequestDto dto) {
-        String catName = (dto.getCategoryName() == null || dto.getCategoryName().isBlank()) 
-                ? "Ümumi" 
+        String catName = (dto.getCategoryName() == null || dto.getCategoryName().isBlank())
+                ? "Ümumi"
                 : dto.getCategoryName().trim();
 
         Category category = categoryRepository.findByNameIgnoreCase(catName)
@@ -42,6 +52,11 @@ public class SavedProductService {
         product.setImageUrl(dto.getImageUrl());
         product.setSourceUrl(dto.getSourceUrl());
         product.setPrice(dto.getPrice());
+        product.setCurrentPrice(dto.getPrice());
+        product.setPriceDropped(false);
+        product.setInStock(true);
+        product.setNotifyWhenInStock(false);
+        product.setRestocked(false);
         product.setNote(dto.getNote());
         product.setCategory(category);
 
@@ -52,8 +67,14 @@ public class SavedProductService {
         product.setShareToken(UUID.randomUUID().toString());
         product.setOnShelf(false);
         product.setIsDecor(false);
-        
+
         SavedProduct saved = savedProductRepository.save(product);
+
+        // İlkin qiymət varsa tarixçəyə birinci nöqtə kimi əlavə et
+        if (saved.getPrice() != null && saved.getPrice().compareTo(BigDecimal.ZERO) > 0) {
+            recordPriceHistory(saved, saved.getPrice(), saved.getCurrency(), true);
+        }
+
         return mapToDto(saved);
     }
 
@@ -78,6 +99,10 @@ public class SavedProductService {
         SavedProduct product = savedProductRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Məhsul tapılmadı ID: " + id));
         product.setStatus(newStatus);
+        if (newStatus == ProductStatus.PURCHASED) {
+            product.setPriceDropped(false);
+            product.setRestocked(false);
+        }
         return mapToDto(savedProductRepository.save(product));
     }
 
@@ -85,13 +110,148 @@ public class SavedProductService {
     public SavedProductResponseDto updateReview(Long id, Integer rating, String userReview, String tags) {
         SavedProduct product = savedProductRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Məhsul tapılmadı ID: " + id));
-        
+
         if (rating != null) product.setRating(rating);
         if (userReview != null) product.setUserReview(userReview);
         if (tags != null) product.setTags(tags);
-        product.setStatus(ProductStatus.PURCHASED); // Yorum yapıldıysa otomatik PURCHASED olur
+        product.setStatus(ProductStatus.PURCHASED);
+        product.setPriceDropped(false);
+        product.setRestocked(false);
 
         return mapToDto(savedProductRepository.save(product));
+    }
+
+    // --- HƏDƏF QİYMƏT, STOK İZLƏMƏ VƏ QİYMƏT TARİXÇƏSİ ---
+
+    @Transactional
+    public SavedProductResponseDto updateAlertSettings(Long id, BigDecimal targetPrice, Boolean notifyWhenInStock) {
+        SavedProduct product = savedProductRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Məhsul tapılmadı ID: " + id));
+
+        // targetPrice null və ya 0-dan kiçik/bərabər göndərilərsə hədəf qiymət sıfırlanır
+        if (targetPrice != null && targetPrice.compareTo(BigDecimal.ZERO) > 0) {
+            product.setTargetPrice(targetPrice);
+        } else {
+            product.setTargetPrice(null);
+        }
+
+        if (notifyWhenInStock != null) {
+            product.setNotifyWhenInStock(notifyWhenInStock);
+        }
+
+        return mapToDto(savedProductRepository.save(product));
+    }
+
+    public List<PriceHistory> getPriceHistory(Long id) {
+        return priceHistoryRepository.findBySavedProductIdOrderByCheckedAtAsc(id);
+    }
+
+    // --- ENDİRİM VƏ STOK BİLDİRİŞ METODLARI ---
+
+    public List<SavedProductResponseDto> getPriceDrops() {
+        return savedProductRepository.findByStatusAndIsDecorFalse(ProductStatus.WISHLIST)
+                .stream()
+                .filter(p -> Boolean.TRUE.equals(p.getPriceDropped()) || Boolean.TRUE.equals(p.getRestocked()))
+                .map(this::mapToDto)
+                .collect(Collectors.toList());
+    }
+
+    public long getUnreadDiscountCount() {
+        return savedProductRepository.findByStatusAndIsDecorFalse(ProductStatus.WISHLIST)
+                .stream()
+                .filter(p -> Boolean.TRUE.equals(p.getPriceDropped()) || Boolean.TRUE.equals(p.getRestocked()))
+                .count();
+    }
+
+    @Transactional
+    public SavedProductResponseDto dismissPriceAlert(Long id) {
+        SavedProduct product = savedProductRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Məhsul tapılmadı ID: " + id));
+        product.setPriceDropped(false);
+        product.setRestocked(false);
+        return mapToDto(savedProductRepository.save(product));
+    }
+
+    @Transactional
+    public void dismissAllPriceAlerts() {
+        List<SavedProduct> wishlist = savedProductRepository.findByStatusAndIsDecorFalse(ProductStatus.WISHLIST);
+        for (SavedProduct p : wishlist) {
+            p.setPriceDropped(false);
+            p.setRestocked(false);
+        }
+        savedProductRepository.saveAll(wishlist);
+    }
+
+    @Transactional
+    public boolean applyPriceCheckResult(Long id, BigDecimal newPrice, String currency, boolean inStock) {
+        SavedProduct product = savedProductRepository.findById(id).orElse(null);
+        if (product == null || product.getStatus() != ProductStatus.WISHLIST) {
+            return false;
+        }
+
+        boolean triggered = false;
+        boolean wasOutOfStock = Boolean.FALSE.equals(product.getInStock());
+
+        product.setLastCheckedAt(LocalDateTime.now());
+        if (currency != null && !currency.isBlank()) {
+            product.setCurrency(currency);
+        }
+
+        // 1) Stok vəziyyətini yoxla: əvvəl bitmişdisə və indi stoka qayıdıbsa
+        product.setInStock(inStock);
+        if (wasOutOfStock && inStock && Boolean.TRUE.equals(product.getNotifyWhenInStock())) {
+            product.setRestocked(true);
+            triggered = true;
+        }
+
+        // 2) Qiymət məlumatı gəlibsə tarixçəyə yaz və endirim/hədəf qiyməti yoxla
+        if (newPrice != null && newPrice.compareTo(BigDecimal.ZERO) > 0) {
+            recordPriceHistory(product, newPrice, product.getCurrency(), inStock);
+
+            if (product.getPrice() == null) {
+                product.setPrice(newPrice);
+                product.setCurrentPrice(newPrice);
+                savedProductRepository.save(product);
+                return triggered;
+            }
+
+            BigDecimal referencePrice = (product.getCurrentPrice() != null) ? product.getCurrentPrice() : product.getPrice();
+            BigDecimal targetPrice = product.getTargetPrice();
+
+            if (newPrice.compareTo(referencePrice) < 0) {
+                BigDecimal diff = referencePrice.subtract(newPrice);
+                int percent = diff.multiply(BigDecimal.valueOf(100))
+                        .divide(referencePrice, 0, RoundingMode.HALF_UP)
+                        .intValue();
+
+                if (percent >= 1) {
+                    product.setPreviousPrice(referencePrice);
+                    product.setCurrentPrice(newPrice);
+                    product.setDiscountPercent(percent);
+
+                    // Hədəf qiymət qoyulmayıbsa istənilən endirimdə, qoyulubsa yalnız həmin həddə və ya aşağı düşəndə xəbər ver
+                    if (targetPrice == null || newPrice.compareTo(targetPrice) <= 0) {
+                        product.setPriceDropped(true);
+                        triggered = true;
+                    }
+                }
+            } else if (newPrice.compareTo(referencePrice) > 0) {
+                // Qiymət qalxıbsa cari qiyməti yeniləyirik (tarixçədə isə köhnə ucuz qiymətlər qalır)
+                product.setCurrentPrice(newPrice);
+            }
+        }
+
+        savedProductRepository.save(product);
+        return triggered;
+    }
+
+    private void recordPriceHistory(SavedProduct product, BigDecimal price, String currency, boolean inStock) {
+        PriceHistory entry = new PriceHistory();
+        entry.setSavedProduct(product);
+        entry.setPrice(price);
+        entry.setCurrency(currency);
+        entry.setInStock(inStock);
+        priceHistoryRepository.save(entry);
     }
 
     // --- KİTAB RƏFİ METODLARI ---
@@ -111,6 +271,8 @@ public class SavedProductService {
         product.setOnShelf(onShelf);
         if (onShelf) {
             product.setStatus(ProductStatus.PURCHASED);
+            product.setPriceDropped(false);
+            product.setRestocked(false);
             if (product.getShelfOrder() == null) {
                 int currentCount = savedProductRepository.findByOnShelfTrueOrderByShelfOrderAscCreatedAtAsc().size();
                 product.setShelfOrder(currentCount);
@@ -210,6 +372,7 @@ public class SavedProductService {
 
     @Transactional
     public void deleteSavedProduct(Long id) {
+        priceHistoryRepository.deleteBySavedProductId(id);
         savedProductRepository.deleteById(id);
     }
 
@@ -220,6 +383,16 @@ public class SavedProductService {
         dto.setImageUrl(product.getImageUrl());
         dto.setSourceUrl(product.getSourceUrl());
         dto.setPrice(product.getPrice());
+        dto.setCurrentPrice(product.getCurrentPrice() != null ? product.getCurrentPrice() : product.getPrice());
+        dto.setPreviousPrice(product.getPreviousPrice());
+        dto.setDiscountPercent(product.getDiscountPercent());
+        dto.setPriceDropped(product.getPriceDropped());
+        dto.setTargetPrice(product.getTargetPrice());
+        dto.setInStock(product.getInStock());
+        dto.setNotifyWhenInStock(product.getNotifyWhenInStock());
+        dto.setRestocked(product.getRestocked());
+        dto.setCurrency(product.getCurrency());
+        dto.setLastCheckedAt(product.getLastCheckedAt());
         dto.setNote(product.getNote());
         dto.setCreatedAt(product.getCreatedAt());
 

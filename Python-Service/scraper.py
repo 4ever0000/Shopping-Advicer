@@ -709,3 +709,168 @@ async def search_all(raw_query: str, current_url: str = ""):
     sem = asyncio.Semaphore(MAX_CONCURRENCY)
     chunks = await asyncio.gather(*(run_platform(n, f, sem) for n, f in jobs))
     return [item for chunk in chunks for item in chunk]
+
+
+# ---------------------------------------------------------------- Tək məhsul linkinin qiymətini yoxlamaq
+def _detect_url_config(url: str):
+    host = urllib.parse.urlparse(url).netloc.lower()
+    if "trendyol.com" in host:
+        return (
+            "Trendyol", "tr-TR", "tr-TR,tr;q=0.9,en;q=0.8", {"TRY"},
+            ["span.prc-dsc", "span.prc-slg", "[data-testid='price-current-price']", "[class*='prc-dsc']"],
+            ["[class*='price']"],
+            None,
+        )
+    if "umico.az" in host or "birmarket.az" in host:
+        return (
+            "Umico", "az-AZ", "az-AZ,az;q=0.9", {"AZN"},
+            ["[class*='ProductPrice']", "[class*='Price']"],
+            ["[class*='price']"],
+            None,
+        )
+    if "alinino.az" in host:
+        return (
+            "Alinino", "az-AZ", "az-AZ,az;q=0.9", {"AZN"},
+            [".product-price", ".js-product-price", "[data-product-price]", ".price-item--sale", ".price-item--regular"],
+            [".price", "[class*='price']"],
+            None,
+        )
+    if "amazon." in host:
+        return (
+            "Amazon", "en-US", "en-US,en;q=0.9", {"USD", "EUR", "GBP"},
+            ["#corePrice_feature_div .a-price:not(.a-text-price) .a-offscreen", ".a-price:not(.a-text-price) .a-offscreen"],
+            [],
+            None,
+        )
+    if "ebay." in host:
+        return (
+            "eBay", "en-US", "en-US,en;q=0.9", {"USD", "EUR", "GBP"},
+            [".x-price-primary span.ux-textspans", "[data-testid='x-price-primary']", "#prcIsum"],
+            [],
+            None,
+        )
+    if "aliexpress." in host:
+        cookies = [{
+            "name": "aep_usuc_f",
+            "value": "site=glo&c_tp=USD&region=US&b_locale=en_US",
+            "domain": ".aliexpress.com",
+            "path": "/",
+        }]
+        return (
+            "AliExpress", "en-US", "en-US,en;q=0.9", {"USD", "AZN"},
+            ["[class*='price--currentPriceText']", "[class*='product-price-value']"],
+            ["[class*='price']"],
+            cookies,
+        )
+    return (
+        "General", "az-AZ", "az-AZ,az;q=0.9,en;q=0.8", {"AZN", "TRY", "USD", "EUR", "GBP"},
+        ["[itemprop='price']"],
+        ["[class*='price']", "[id*='price']"],
+        None,
+    )
+
+
+async def _extract_from_selectors(page, selectors, allowed_currencies, default_cur):
+    for sel in selectors:
+        elements = await page.query_selector_all(sel)
+        for el in elements[:4]:
+            raw_txt = ((await el.text_content()) or (await safe_text(el))).strip()
+            if not raw_txt or any(w in raw_txt.lower() for w in ("taksit", "aylıq", "ayliq", "/ ay")):
+                continue
+            picked = pick_price(raw_txt, allowed_currencies, mode="min")
+            if picked:
+                return picked[0], picked[1]
+            # Valyuta yazısı (AZN / ₼) ayrı teqdədirsə təkcə rəqəmi götür
+            val = parse_amount(raw_txt)
+            if val and 0 < val < 100000:
+                return val, default_cur
+    return None
+
+
+_OUT_OF_STOCK_MARKERS = (
+    "mövcud deyil", "stokda yoxdur", "stokta yok", "tükendi",
+    "currently unavailable", "out of stock",
+)
+
+
+def _detect_in_stock(html: str, visible_text: str) -> bool:
+    if re.search(r'"availability"\s*:\s*"[^"]*(?:OutOfStock|SoldOut)"', html or "", re.I):
+        return False
+    txt = (visible_text or "").lower()
+    return not any(marker in txt for marker in _OUT_OF_STOCK_MARKERS)
+
+
+async def scrape_single_url(url: str) -> dict:
+    if not url:
+        return {}
+
+    platform, locale, accept_lang, allowed_currencies, primary_selectors, fallback_selectors, cookies = _detect_url_config(url)
+    default_cur = next(iter(allowed_currencies))
+    ctx = await new_context(platform, locale, accept_lang)
+    try:
+        if cookies:
+            await ctx.add_cookies(cookies)
+        page = await ctx.new_page()
+        await stealth_async(page)
+        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(2000)
+
+        title = await page.title()
+        html = await page.content()
+        if looks_blocked(title, html):
+            print(f"[URL CHECK BLOCKED] {platform}: {url}")
+            return {}
+
+        visible_text = await safe_text(await page.query_selector("body"))
+        in_stock = _detect_in_stock(html, visible_text)
+
+        # 1) Əsas məhsul selektorları
+        found = await _extract_from_selectors(page, primary_selectors, allowed_currencies, default_cur)
+        if found:
+            _STATE[platform] = await ctx.storage_state()
+            return {"price": found[0], "currency": found[1], "platform": platform, "in_stock": in_stock}
+
+        # 2) Əsas məhsulun Meta teqləri (og:price / product:price / itemprop)
+        meta_price = await page.query_selector(
+            "meta[property='product:price:amount'], meta[property='og:price:amount'], meta[itemprop='price']"
+        )
+        if meta_price:
+            val = parse_amount(await meta_price.get_attribute("content") or "")
+            meta_cur = await page.query_selector(
+                "meta[property='product:price:currency'], meta[property='og:price:currency'], meta[itemprop='priceCurrency']"
+            )
+            cur = ((await meta_cur.get_attribute("content")) or "").strip().upper() if meta_cur else ""
+            if val and val > 0:
+                _STATE[platform] = await ctx.storage_state()
+                return {"price": val, "currency": cur or default_cur, "platform": platform, "in_stock": in_stock}
+
+        # 3) Səhifənin JSON-LD (application/ld+json) məlumatı
+        for script in await page.query_selector_all("script[type='application/ld+json']"):
+            ld_txt = (await script.text_content()) or ""
+            m = re.search(r'"price"\s*:\s*"?(\d+(?:[.,]\d+)?)"?', ld_txt)
+            if m:
+                val = parse_amount(m.group(1))
+                if val and val > 0:
+                    c_match = re.search(r'"priceCurrency"\s*:\s*"([A-Z]{3})"', ld_txt)
+                    cur = c_match.group(1) if c_match else default_cur
+                    _STATE[platform] = await ctx.storage_state()
+                    return {"price": val, "currency": cur, "platform": platform, "in_stock": in_stock}
+
+        # 4) Ümumi ehtiyat selektorlar
+        found = await _extract_from_selectors(page, fallback_selectors, allowed_currencies, default_cur)
+        if found:
+            _STATE[platform] = await ctx.storage_state()
+            return {"price": found[0], "currency": found[1], "platform": platform, "in_stock": in_stock}
+
+        # 5) Məhsul stokda bitdiyi üçün qiymət gizlədilibsə (məs: Alinino), stok durumunu Java-ya ötür
+        if not in_stock:
+            _STATE[platform] = await ctx.storage_state()
+            return {"price": None, "currency": default_cur, "platform": platform, "in_stock": False}
+
+        await dump_debug(page, f"{platform}_url", "qiymet_tapilmadi")
+        return {}
+    except Exception as e:
+        print(f"[URL CHECK ERROR] {url}: {e}")
+        return {}
+    finally:
+        await ctx.close()

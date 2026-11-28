@@ -103,6 +103,10 @@
   nebulaImg.draggable = false;
 
   floatBtn.appendChild(nebulaImg);
+  const floatBadge = document.createElement("span");
+  floatBadge.id = "sa-float-badge";
+  floatBadge.style.cssText = "display:none; position:absolute; top:-4px; right:-4px; background:#ef4444; color:#fff; border-radius:999px; padding:2px 6px; font-size:11px; font-weight:700; box-shadow:0 2px 6px rgba(0,0,0,0.4);";
+  floatBtn.appendChild(floatBadge);
   document.body.appendChild(floatBtn);
 
   // Düymənin Sürüşdürülməsi (Drag) və Klik Məntiqi
@@ -209,6 +213,9 @@
         <button id="sa-tab-saved" class="sa-tab-btn">🔖 Yadda Saxlanılanlar</button>
       </div>
       <div class="sa-header-actions">
+      <button id="sa-notif-btn" title="Endirim Bildirişləri" style="display:none; position:relative; background:transparent; border:none; cursor:pointer; font-size:16px;">
+          🔔<span id="sa-notif-badge" style="display:none; position:absolute; top:-4px; right:-5px; background:#ef4444; color:#fff; border-radius:999px; padding:1px 5px; font-size:10px; font-weight:700;">0</span>
+        </button>
         <button id="sa-logout-btn" title="Çıxış Yap" style="display: none; background: transparent; border: none; cursor: pointer; font-size: 16px;">🚪</button>
         <button id="sa-clear-btn" title="Tarixçəni Təmizlə">
           <span class="sa-trash-icon">🗑️</span>
@@ -385,6 +392,9 @@
         // Tab düymələrini görünür et
         document.querySelector(".sa-header-tabs").style.display = "flex";
         logoutBtn.style.display = "inline-block";
+        const notifBtn = document.getElementById("sa-notif-btn");
+        if (notifBtn) notifBtn.style.display = "inline-block";
+        checkDiscountNotifications(false);
         clearBtn.style.display = "flex";
       } else {
         authToken = null;
@@ -395,10 +405,91 @@
         // Giriş edilməyibsə tabları və təmizləmə düyməsini gizlət
         document.querySelector(".sa-header-tabs").style.display = "none";
         logoutBtn.style.display = "none";
+        const nb = document.getElementById("sa-notif-btn"); if (nb) nb.style.display = "none";
         clearBtn.style.display = "none";
       }
     });
   }
+
+  const announcedDiscountKeys = new Set();
+
+  async function checkDiscountNotifications(forceShowInChat = false) {
+    if (!authToken) return;
+    try {
+      const res = await fetch("http://localhost:8081/api/saved-products/discounts", {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      if (!res.ok) return;
+
+      const drops = await res.json();
+      const count = Array.isArray(drops) ? drops.length : 0;
+
+      const fBadge = document.getElementById("sa-float-badge");
+      const nBadge = document.getElementById("sa-notif-badge");
+      if (fBadge) {
+        fBadge.textContent = count;
+        fBadge.style.display = count > 0 ? "inline-block" : "none";
+      }
+      if (nBadge) {
+        nBadge.textContent = count;
+        nBadge.style.display = count > 0 ? "inline-block" : "none";
+      }
+
+      if (count === 0) {
+        if (forceShowInChat) {
+          appendMessage("🔔 Hazırda <b>Alacaqlarım</b> siyahısında yeni bildiriş yoxdur.", "bot");
+        }
+        return;
+      }
+
+      for (const item of drops) {
+        const key = `${item.id}_${item.priceDropped ? item.discountPercent : 0}_${item.restocked ? 1 : 0}_${item.currentPrice}`;
+        if (!forceShowInChat && announcedDiscountKeys.has(key)) continue;
+        announcedDiscountKeys.add(key);
+
+        const cur = esc(item.currency || "AZN");
+        const link = esc(safeUrl(item.sourceUrl, "#"));
+        let alertHtml = "";
+
+        if (item.restocked) {
+          alertHtml += `📦 <b>Stok Bildirişi!</b> <b>"${esc(item.customTitle)}"</b> məhsulu yenidən satışa çıxdı!<br/>`;
+        }
+        if (item.priceDropped) {
+          alertHtml +=
+            `🎉 <b>Endirim Bildirişi!</b> <b>"${esc(item.customTitle)}"</b> məhsulu ` +
+            `<span style="color:#22c55e; font-weight:bold;">-${esc(item.discountPercent)}% endirimə</span> düşdü!<br/>` +
+            `💰 <s>${esc(item.previousPrice)} ${cur}</s> ➔ <b>${esc(item.currentPrice)} ${cur}</b><br/>`;
+        } else if (item.currentPrice) {
+          alertHtml += `🏷️ Cari qiymət: <b>${esc(item.currentPrice)} ${cur}</b><br/>`;
+        }
+
+        alertHtml +=
+          `<div style="display:flex; gap:6px; margin-top:6px;">` +
+          `<a href="${link}" target="_blank" rel="noopener noreferrer" class="sa-card-link" style="margin-top:0;">Mağazada Bax ➔</a>` +
+          `<button class="sa-dismiss-alert-btn" data-id="${item.id}" style="background:#334155; color:#e2e8f0; border:none; border-radius:6px; padding:4px 8px; cursor:pointer; font-size:11px;">✓ Oxundu</button>` +
+          `</div>`;
+
+        const msgEl = appendMessage(alertHtml, "bot");
+        msgEl.querySelector(".sa-dismiss-alert-btn")?.addEventListener("click", async (e) => {
+          const id = e.target.getAttribute("data-id");
+          await fetch(`http://localhost:8081/api/saved-products/${id}/dismiss-alert`, {
+            method: "PATCH",
+            headers: { Authorization: `Bearer ${authToken}` }
+          });
+          e.target.textContent = "Oxundu ✓";
+          e.target.disabled = true;
+          checkDiscountNotifications(false);
+        });
+      }
+    } catch (err) {
+      console.error("Endirim bildirişləri oxunarkən xəta:", err);
+    }
+  }
+
+  document.getElementById("sa-notif-btn")?.addEventListener("click", () => {
+    tabSearch.click();
+    checkDiscountNotifications(true);
+  });
 
   // Giriş (Login) Sorğusu
   // Giriş (Login) Sorğusu
@@ -788,6 +879,7 @@
         savedProductsGrid.classList.remove("sa-shelf-mode-active");
         savedProductsGrid.innerHTML = products.map((prod) => renderProductCard(prod)).join("");
         attachProductCardEvents();
+        if (currentStatus === "WISHLIST") loadPriceHistoryForCards();
       }
     } catch (err) {
       console.error("Yadda saxlanılan məhsullar yüklənərkən xəta:", err);
@@ -1047,10 +1139,35 @@
         <img src="${esc(safeUrl(prod.imageUrl, ""))}" alt="${esc(prod.customTitle)}" referrerpolicy="no-referrer"/>
         <div class="sa-saved-card-body">
           <div class="sa-saved-card-title">${esc(prod.customTitle)}</div>
-          ${prod.price ? `<div class="sa-saved-card-price">🏷️ ${esc(prod.price)} AZN</div>` : ""}
+          ${(prod.currentPrice || prod.price) ? `
+            <div class="sa-saved-card-price">
+              ${prod.discountPercent && prod.discountPercent > 0 && !isPurchased
+          ? `<span style="background:#ef4444; color:#fff; padding:2px 6px; border-radius:6px; font-size:11px; margin-right:5px;">🔥 -${esc(prod.discountPercent)}%</span>
+                   <s style="opacity:0.65; font-size:12px;">${esc(prod.previousPrice)}</s> <b>${esc(prod.currentPrice)} ${esc(prod.currency || "AZN")}</b>`
+          : `🏷️ ${esc(prod.currentPrice || prod.price)} ${esc(prod.currency || "AZN")}`
+        }
+            </div>
+          ` : ""}
           <span class="sa-saved-card-badge">${esc(prod.categoryName || "Ümumi")}</span>
           
           ${!isPurchased ? `
+            <div style="display:flex; flex-wrap:wrap; gap:4px; margin:4px 0;">
+              ${prod.restocked ? `<span style="background:#16a34a; color:#fff; padding:2px 6px; border-radius:6px; font-size:11px;">📦 Yenidən Stokda!</span>` : ""}
+              ${prod.inStock === false ? `<span style="background:#dc2626; color:#fff; padding:2px 6px; border-radius:6px; font-size:11px;">⚠️ Stokda yoxdur</span>` : ""}
+            </div>
+            <div class="sa-price-history-box" data-id="${prod.id}" style="margin:6px 0; padding:6px; background:rgba(15,23,42,0.55); border-radius:8px; font-size:11px;"></div>
+            <div style="display:flex; gap:4px; align-items:center; margin:6px 0;">
+              <input type="number" step="0.01" min="0" class="sa-target-price-input" data-id="${prod.id}"
+                placeholder="Hədəf qiymət (${esc(prod.currency || "AZN")})"
+                value="${prod.targetPrice != null ? esc(prod.targetPrice) : ""}"
+                style="flex:1; min-width:0; padding:4px 6px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:#f8fafc; font-size:11px;" />
+              <button class="sa-save-alert-btn" data-id="${prod.id}" title="Hədəf qiyməti yadda saxla"
+                style="padding:4px 8px; border-radius:6px; border:none; background:#6366f1; color:#fff; cursor:pointer; font-size:11px;">🎯 Saxla</button>
+            </div>
+            <label style="display:flex; align-items:center; gap:5px; font-size:11px; color:#cbd5e1; margin-bottom:6px; cursor:pointer;">
+              <input type="checkbox" class="sa-stock-notify-chk" data-id="${prod.id}" ${prod.notifyWhenInStock ? "checked" : ""} />
+              Stoka düşəndə xəbər ver
+            </label>
             ${prod.note ? `<div class="sa-saved-card-note"><b>Niyə almaq istəyirəm:</b> ${esc(prod.note)}</div>` : ""}
             <button class="sa-mark-purchased-btn" data-id="${prod.id}">✅ Aldım (Qeydlərə keçir)</button>
           ` : `
@@ -1148,6 +1265,96 @@
         fetchAndDisplaySavedProducts();
       });
     });
+    async function saveAlertSettings(card, id) {
+      const targetInput = card.querySelector(".sa-target-price-input");
+      const stockChk = card.querySelector(".sa-stock-notify-chk");
+      const rawTarget = targetInput ? targetInput.value.trim() : "";
+      const targetPrice = rawTarget !== "" ? parseFloat(rawTarget) : null;
+      const notifyWhenInStock = stockChk ? stockChk.checked : false;
+
+      const res = await fetch(`http://localhost:8081/api/saved-products/${id}/alert-settings`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${authToken}`
+        },
+        body: JSON.stringify({ targetPrice, notifyWhenInStock })
+      });
+      if (res.ok) {
+        const btn = card.querySelector(".sa-save-alert-btn");
+        if (btn) {
+          const old = btn.textContent;
+          btn.textContent = "✓";
+          setTimeout(() => { btn.textContent = old; }, 1200);
+        }
+      }
+    }
+
+    document.querySelectorAll(".sa-save-alert-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const card = e.target.closest(".sa-saved-card");
+        saveAlertSettings(card, e.target.getAttribute("data-id"));
+      });
+    });
+
+    document.querySelectorAll(".sa-stock-notify-chk").forEach((chk) => {
+      chk.addEventListener("change", (e) => {
+        const card = e.target.closest(".sa-saved-card");
+        saveAlertSettings(card, e.target.getAttribute("data-id"));
+      });
+    });
+  }
+
+  async function loadPriceHistoryForCards() {
+    const boxes = document.querySelectorAll(".sa-price-history-box");
+    for (const box of boxes) {
+      const id = box.getAttribute("data-id");
+      try {
+        const res = await fetch(`http://localhost:8081/api/saved-products/${id}/price-history`, {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        if (!res.ok) continue;
+        const history = await res.json();
+        if (!Array.isArray(history) || history.length === 0) {
+          box.innerHTML = `<span style="color:#94a3b8;">📊 Qiymət tarixçəsi toplanır...</span>`;
+          continue;
+        }
+        const prices = history.map((h) => Number(h.price)).filter((n) => !Number.isNaN(n) && n > 0);
+        if (prices.length === 0) continue;
+
+        const cur = esc(history[history.length - 1].currency || "AZN");
+        const latest = prices[prices.length - 1];
+        const minP = Math.min(...prices);
+        const maxP = Math.max(...prices);
+
+        if (prices.length === 1) {
+          box.innerHTML = `<span style="color:#94a3b8;">📊 İlk qeyd: <b>${latest} ${cur}</b> (4 saatdan bir izlənilir)</span>`;
+          continue;
+        }
+
+        const w = 180, h = 34, pad = 4;
+        const range = maxP - minP || 1;
+        const points = prices.map((p, idx) => {
+          const x = pad + (idx / (prices.length - 1)) * (w - pad * 2);
+          const y = h - pad - ((p - minP) / range) * (h - pad * 2);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(" ");
+
+        const isLowest = latest <= minP;
+        const verdict = isLowest
+          ? `<span style="color:#22c55e;">✅ Tarixçədəki ən aşağı qiymətdir!</span>`
+          : `<span style="color:#f59e0b;">⚠️ Ən ucuz: ${minP} ${cur} (Max: ${maxP} ${cur})</span>`;
+
+        box.innerHTML = `
+          <svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="display:block; margin-bottom:3px;">
+            <polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${points}" />
+          </svg>
+          <div>${verdict}</div>
+        `;
+      } catch (e) {
+        box.style.display = "none";
+      }
+    }
   }
 
   // Məhsulu Bazaya (Java Spring Boot-a) Saxlayan "Yadda Saxla" Klik Hadisəsi

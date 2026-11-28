@@ -1487,3 +1487,182 @@
 .sa-shelf-decor-item:hover .sa-remove-decor-btn {
   opacity: 1;
 }
+
+/* ===================================================================
+   YENİ: Qiymət Tarixçəsi Qrafiki, Hədəf Qiymət və Stok Bildiriş Stilləri
+   =================================================================== */
+
+/* Üzən ikondakı və header-dəki bildiriş nişanları */
+#sa-notif-btn {
+  padding: 4px;
+  border-radius: 6px;
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+#sa-notif-btn:hover {
+  background: rgba(99, 102, 241, 0.18);
+  transform: scale(1.12);
+}
+
+#sa-float-badge,
+#sa-notif-badge {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  animation: saBadgePulse 2s infinite;
+}
+
+@keyframes saBadgePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+  50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+}
+
+/* Çat bildirişindəki "✓ Oxundu" düyməsi */
+.sa-dismiss-alert-btn {
+  background: rgba(51, 65, 85, 0.85) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(148, 163, 184, 0.25) !important;
+  border-radius: 6px !important;
+  padding: 5px 10px !important;
+  font-size: 11px !important;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.sa-dismiss-alert-btn:hover:not(:disabled) {
+  background: #475569 !important;
+  color: #ffffff !important;
+  transform: translateY(-1px);
+}
+
+.sa-dismiss-alert-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Stok status nişanları (Stokda yoxdur / Yenidən stokda) */
+.sa-stock-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 4px 0;
+}
+
+.sa-badge-restocked {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.sa-badge-out-of-stock {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Qiymət tarixçəsi mini qrafik qutusu */
+.sa-price-history-box {
+  margin: 6px 0 !important;
+  padding: 7px 8px !important;
+  background: linear-gradient(180deg, rgba(13, 17, 23, 0.9) 0%, rgba(15, 23, 42, 0.95) 100%) !important;
+  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+  border-radius: 8px !important;
+  font-size: 10px !important;
+  line-height: 1.35;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.sa-price-history-box svg polyline {
+  stroke: #38bdf8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.55));
+}
+
+/* Hədəf qiymət inputu və düyməsi */
+.sa-target-price-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.sa-target-price-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px !important;
+  background: #0d1117 !important;
+  border: 1px solid #334155 !important;
+  color: #f8fafc !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  -moz-appearance: textfield;
+}
+
+.sa-target-price-input::-webkit-outer-spin-button,
+.sa-target-price-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.sa-target-price-input:focus {
+  border-color: #6366f1 !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+}
+
+.sa-save-alert-btn {
+  padding: 5px 9px !important;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 6px !important;
+  font-size: 10px !important;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.sa-save-alert-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.12);
+}
+
+.sa-save-alert-btn:active {
+  transform: scale(0.96);
+}
+
+/* "Stoka düşəndə xəbər ver" seçimi */
+.sa-stock-notify-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  margin: 2px 0 6px 0;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+
+.sa-stock-notify-label:hover {
+  color: #f8fafc;
+}
+
+.sa-stock-notify-chk {
+  accent-color: #8b5cf6;
+  width: 13px;
+  height: 13px;
+  cursor: pointer;
+}

@@ -13,6 +13,12 @@ public class SavedProductResponseDto {
     private String imageUrl;
     private String sourceUrl;
     private BigDecimal price;
+    private BigDecimal currentPrice;
+    private BigDecimal previousPrice;
+    private Integer discountPercent;
+    private Boolean priceDropped;
+    private String currency;
+    private LocalDateTime lastCheckedAt;
     private String note;
     private String categoryName;
     private Long categoryId;
@@ -26,4 +32,9 @@ public class SavedProductResponseDto {
     private Boolean onShelf;
     private Integer shelfOrder;
     private Boolean isDecor;
+
+    private BigDecimal targetPrice;
+    private Boolean inStock;
+    private Boolean notifyWhenInStock;
+    private Boolean restocked;
 }

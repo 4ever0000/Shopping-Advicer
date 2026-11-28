@@ -5,8 +5,13 @@
   "description": "Ən ucuz qiyməti avtomatik tapır və müqayisə edir.",
   "permissions": [
     "activeTab",
-    "storage"
+    "storage",
+    "notifications",
+    "alarms"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "host_permissions": [
     "http://localhost:8081/*"
   ],

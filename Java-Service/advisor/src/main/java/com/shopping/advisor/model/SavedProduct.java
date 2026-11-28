@@ -26,7 +26,27 @@ public class SavedProduct {
     @Column(columnDefinition = "TEXT")
     private String sourceUrl; // Məhsulun orijinal səhifə linki
 
-    private BigDecimal price; // O anki qiyməti
+    private BigDecimal price; // İlk yadda saxlanıldığı qiymət
+
+    private BigDecimal currentPrice; // Scraper-in tapdığı ən son cari qiymət
+
+    private BigDecimal previousPrice; // Endirimdən əvvəlki son qiymət
+
+    private Integer discountPercent; // Hesablanmış endirim faizi (məs: 20)
+
+    private Boolean priceDropped = false; // Oxunmamış endirim bildirimi varmı?
+
+    private BigDecimal targetPrice; // İstifadəçinin təyin etdiyi hədəf qiymət (opsional)
+
+    private Boolean inStock = true; // Məhsul hazırda mağazada stokda varmı?
+
+    private Boolean notifyWhenInStock = false; // Stokda bitibsə, yenidən satışa çıxanda xəbər verilsinmi?
+
+    private Boolean restocked = false; // Oxunmamış "Stoka düşdü!" bildirimi varmı?
+
+    private String currency; // Valyuta (məs: AZN, TRY, USD)
+
+    private LocalDateTime lastCheckedAt; // Qiymətin son yoxlanılma vaxtı
 
     @Column(columnDefinition = "TEXT")
     private String note; // "Niyə almaq istəyirəm?" qeydi
@@ -55,7 +75,6 @@ public class SavedProduct {
 
     private Boolean isDecor = false; // Aksesuar (güldan, Funko Pop və s.) olub-olmadığı
 
-
     private LocalDateTime createdAt;
 
     @PrePersist
@@ -72,6 +91,21 @@ public class SavedProduct {
         }
         if (this.isDecor == null) {
             this.isDecor = false;
+        }
+        if (this.priceDropped == null) {
+            this.priceDropped = false;
+        }
+        if (this.inStock == null) {
+            this.inStock = true;
+        }
+        if (this.notifyWhenInStock == null) {
+            this.notifyWhenInStock = false;
+        }
+        if (this.restocked == null) {
+            this.restocked = false;
+        }
+        if (this.currentPrice == null && this.price != null) {
+            this.currentPrice = this.price;
         }
     }
 
