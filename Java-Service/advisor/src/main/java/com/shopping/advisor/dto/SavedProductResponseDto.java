@@ -23,4 +23,7 @@ public class SavedProductResponseDto {
     private String userReview;
     private String tags;
     private String shareToken;
+    private Boolean onShelf;
+    private Integer shelfOrder;
+    private Boolean isDecor;
 }

@@ -28,7 +28,8 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["images/*"],
+      "resources": ["images/*",
+      "images/decor/*"],
       "matches": ["<all_urls>"]
     }
   ]

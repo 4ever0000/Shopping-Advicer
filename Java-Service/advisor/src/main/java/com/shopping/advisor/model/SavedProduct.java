@@ -49,6 +49,12 @@ public class SavedProduct {
     @Column(unique = true)
     private String shareToken; // Rəyi paylaşmaq üçün UUID token
 
+    private Boolean onShelf = false; // Kitab rəfinə əlavə olunub-olunmadığı
+
+    private Integer shelfOrder; // Rəfdəki düzülüş sırası
+
+    private Boolean isDecor = false; // Aksesuar (güldan, Funko Pop və s.) olub-olmadığı
+
 
     private LocalDateTime createdAt;
 
@@ -60,6 +66,12 @@ public class SavedProduct {
         }
         if (this.shareToken == null) {
             this.shareToken = UUID.randomUUID().toString();
+        }
+        if (this.onShelf == null) {
+            this.onShelf = false;
+        }
+        if (this.isDecor == null) {
+            this.isDecor = false;
         }
     }
 

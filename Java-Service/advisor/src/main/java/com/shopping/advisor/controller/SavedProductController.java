@@ -67,10 +67,55 @@ public class SavedProductController {
         return ResponseEntity.ok(savedProductService.updateReview(id, rating, userReview, tags));
     }
 
-    // 6. Yadda saxlanılan məhsulu sil
+    // 6. Rəfdəki kitabları sırasına görə gətir
+    @GetMapping("/shelf")
+    public ResponseEntity<List<SavedProductResponseDto>> getShelfProducts(
+            @RequestParam(required = false) Long categoryId) {
+        return ResponseEntity.ok(savedProductService.getShelfProducts(categoryId));
+    }
+
+    // 7. Məhsulu rəfə qoy və ya rəfdən çıxar
+    @PatchMapping("/{id}/shelf")
+    public ResponseEntity<SavedProductResponseDto> toggleShelf(
+            @PathVariable Long id,
+            @RequestParam boolean onShelf) {
+        return ResponseEntity.ok(savedProductService.toggleShelf(id, onShelf));
+    }
+
+    // 8. Rəfdəki kitabların düzülüş sırasını yenilə
+    @PutMapping("/shelf/reorder")
+    public ResponseEntity<Void> reorderShelf(@RequestBody List<Long> orderedIds) {
+        savedProductService.reorderShelf(orderedIds);
+        return ResponseEntity.ok().build();
+    }
+
+    // 9. Yadda saxlanılan məhsulu sil
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteSavedProduct(@PathVariable Long id) {
         savedProductService.deleteSavedProduct(id);
         return ResponseEntity.noContent().build();
+    }
+
+    // 10. Vitrin üçün hazır və istifadəçinin yüklədiyi dekorları gətir
+    @GetMapping("/decor/catalog")
+    public ResponseEntity<?> getDecorCatalog() {
+        return ResponseEntity.ok(savedProductService.getDecorCatalog());
+    }
+
+    // 11. İstifadəçinin öz şəklini vitrinə aksesuar kimi əlavə etməsi
+    @PostMapping("/decor/custom")
+    public ResponseEntity<SavedProductResponseDto> saveCustomDecor(@RequestBody java.util.Map<String, String> body) {
+        return ResponseEntity.ok(
+                savedProductService.saveCustomDecorTemplate(body.get("title"), body.get("imageUrl"))
+        );
+    }
+
+    // 12. Seçilmiş dekoru kitab rəfinə yerləşdir
+    @PostMapping("/decor/place")
+    public ResponseEntity<SavedProductResponseDto> placeDecorOnShelf(@RequestBody java.util.Map<String, Object> body) {
+        String title = (String) body.get("title");
+        String imageUrl = (String) body.get("imageUrl");
+        Long categoryId = body.get("categoryId") != null ? Long.valueOf(body.get("categoryId").toString()) : null;
+        return ResponseEntity.ok(savedProductService.placeDecorOnShelf(title, imageUrl, categoryId));
     }
 }

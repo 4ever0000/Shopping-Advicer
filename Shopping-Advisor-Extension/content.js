@@ -16,7 +16,7 @@
     const fb = fallback === undefined ? "" : fallback;
     if (!url) return fb;
     const u = String(url).trim();
-    return /^https?:\/\//i.test(u) ? u : fb;
+    return /^(https?:\/\/|chrome-extension:\/\/|data:image\/(png|jpeg|webp|gif);base64,)/i.test(u) ? u : fb;
   }
 
   // Səhifə başlığında sayt adı olan hissələr (məhsul adı deyil)
@@ -95,10 +95,12 @@
   // ===================================================================
   const floatBtn = document.createElement("div");
   floatBtn.id = "sa-floating-btn";
+  floatBtn.draggable = false;
 
   const nebulaImg = document.createElement("img");
   nebulaImg.src = chrome.runtime.getURL("images/nebula.jpeg");
   nebulaImg.id = "sa-nebula-img";
+  nebulaImg.draggable = false;
 
   floatBtn.appendChild(nebulaImg);
   document.body.appendChild(floatBtn);
@@ -109,6 +111,19 @@
   let initialLeft = 0, initialTop = 0;
   let hasMoved = false;
   let currentStatus = "WISHLIST"; // Defolt olaraq Alacaqlarım rejimi
+  let savedViewMode = "CARDS"; // "CARDS" və ya "SHELF"
+
+  // İkonu ekran sərhədləri daxilində saxlayan köməkçi funksiya
+  function clampBtnPosition(left, top) {
+    const padding = 8; // Ekran kənarından minimum boşluq
+    const maxLeft = document.documentElement.clientWidth - floatBtn.offsetWidth - padding;
+    const maxTop = document.documentElement.clientHeight - floatBtn.offsetHeight - padding;
+
+    return {
+      left: Math.min(Math.max(padding, left), Math.max(padding, maxLeft)),
+      top: Math.min(Math.max(padding, top), Math.max(padding, maxTop))
+    };
+  }
 
   // Sub-Tab keçid hadisələri (Wishlist <-> Purchased)
   document.addEventListener("click", (e) => {
@@ -121,10 +136,13 @@
   });
 
   floatBtn.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return; // Yalnız sol kliklə sürüşdür
     isDraggingBtn = true;
     hasMoved = false;
     startX = e.clientX;
     startY = e.clientY;
+
+    floatBtn.classList.add("sa-dragging");
 
     const rect = floatBtn.getBoundingClientRect();
     initialLeft = rect.left;
@@ -144,21 +162,37 @@
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
 
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
       hasMoved = true;
     }
 
-    floatBtn.style.left = (initialLeft + dx) + "px";
-    floatBtn.style.top = (initialTop + dy) + "px";
+    const pos = clampBtnPosition(initialLeft + dx, initialTop + dy);
+    floatBtn.style.left = pos.left + "px";
+    floatBtn.style.top = pos.top + "px";
   });
 
-  document.addEventListener("mouseup", () => {
+  function stopDraggingBtn() {
+    if (!isDraggingBtn) return;
     isDraggingBtn = false;
+    floatBtn.classList.remove("sa-dragging");
+  }
+
+  document.addEventListener("mouseup", stopDraggingBtn);
+  window.addEventListener("blur", stopDraggingBtn);
+
+  // Brauzer pəncərəsi kiçildiləndə ikon kənarda qalmasın
+  window.addEventListener("resize", () => {
+    if (floatBtn.style.left && floatBtn.style.top) {
+      const pos = clampBtnPosition(parseFloat(floatBtn.style.left), parseFloat(floatBtn.style.top));
+      floatBtn.style.left = pos.left + "px";
+      floatBtn.style.top = pos.top + "px";
+    }
   });
 
   floatBtn.addEventListener("click", (e) => {
     // Əgər düymə sürüşdürülübsə, çat pəncərəsinin açılmasının qarşısını alırıq
     if (hasMoved) {
+      hasMoved = false;
       e.stopPropagation();
       return;
     }
@@ -248,6 +282,28 @@
     <button id="sa-subtab-purchased" class="sa-subtab-btn" data-status="PURCHASED">✅ Aldıqlarım & Qeydlərim</button>
   </div>
 
+ <!-- Yalnız "Aldıqlarım" aktiv olanda görünən Kart / Kitab Rəfi keçidi -->
+  <div id="sa-shelf-toggle-bar" class="sa-shelf-toggle-bar" style="display: none;">
+    <span class="sa-shelf-toggle-label">Görünüş rejimi:</span>
+    <div class="sa-view-mode-switch">
+      <button id="sa-toggle-decor-drawer" class="sa-mode-btn" style="display: none;">🪴 Dekorlar</button>
+      <button id="sa-mode-cards" class="sa-mode-btn active">📋 Kartlar</button>
+      <button id="sa-mode-shelf" class="sa-mode-btn">📚 Kitab Rəfi</button>
+    </div>
+  </div>
+
+  <!-- Açılıb-bağlanan Dekor Vitrin Paneli -->
+  <div id="sa-decor-drawer" class="sa-decor-drawer" style="display: none;">
+    <div class="sa-decor-drawer-header">
+      <span>🪴 Rəf Aksesuarları (Kliklə və ya rəfə sürüşdür)</span>
+      <label class="sa-upload-decor-btn" title="Kompüterdən şəffaf PNG/şəkil yüklə">
+        ➕ Şəkil Yüklə
+        <input type="file" id="sa-decor-file-input" accept="image/png,image/webp,image/jpeg" style="display: none;" />
+      </label>
+    </div>
+    <div id="sa-decor-items-list" class="sa-decor-items-list"></div>
+  </div>
+
   <div id="sa-saved-layout">
     <!-- Sol Tərəf: Kateqoriyalar Sidebar -->
     <div id="sa-categories-sidebar">
@@ -260,7 +316,30 @@
     </div>
   </div>
 </div>
-    <!-- Ölçünü Dəyişdirmə Tutacağı (Resize Handle) -->
+
+<!-- Kitab Rəfi Qiymətləndirmə Modalı -->
+<div id="sa-book-modal-overlay">
+  <div class="sa-book-modal">
+    <div class="sa-book-modal-header">
+      <img id="sa-modal-book-img" src="" alt="Book" />
+      <div id="sa-modal-book-title" class="sa-book-modal-title"></div>
+    </div>
+    <div id="sa-modal-star-rating" class="sa-star-rating">
+      <span class="sa-star" data-value="1">★</span>
+      <span class="sa-star" data-value="2">★</span>
+      <span class="sa-star" data-value="3">★</span>
+      <span class="sa-star" data-value="4">★</span>
+      <span class="sa-star" data-value="5">★</span>
+    </div>
+    <textarea id="sa-modal-review-input" class="sa-card-review-input" placeholder="Kitab haqqında qeydiniz və ya sevdiyiniz sitat..."></textarea>
+    <input type="text" id="sa-modal-tags-input" class="sa-card-tags-input" placeholder="#ElmiFantastika, #Sevimli" />
+    <div class="sa-book-modal-actions">
+      <button id="sa-modal-save-btn" class="sa-save-review-btn" style="flex:1;">💾 Yadda Saxla</button>
+      <button id="sa-modal-remove-shelf-btn" class="sa-modal-remove-shelf-btn">Rəfdən çıxar</button>
+      <button id="sa-modal-close-btn" class="sa-modal-close-btn">Bağla</button>
+</div>
+  </div>
+</div>
     <div id="sa-resize-handle"></div>
   `;
   document.body.appendChild(chatWindow);
@@ -322,7 +401,7 @@
   }
 
   // Giriş (Login) Sorğusu
- // Giriş (Login) Sorğusu
+  // Giriş (Login) Sorğusu
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     authError.style.display = "none";
@@ -424,9 +503,141 @@
 
   const categoriesList = document.getElementById("sa-categories-list");
   const savedProductsGrid = document.getElementById("sa-saved-products-grid");
-
+  const shelfToggleBar = document.getElementById("sa-shelf-toggle-bar");
+  const modeCardsBtn = document.getElementById("sa-mode-cards");
+  const modeShelfBtn = document.getElementById("sa-mode-shelf");
+  const toggleDecorDrawerBtn = document.getElementById("sa-toggle-decor-drawer");
+  const decorDrawer = document.getElementById("sa-decor-drawer");
+  const decorItemsList = document.getElementById("sa-decor-items-list");
+  const decorFileInput = document.getElementById("sa-decor-file-input");
   let currentSelectedCategoryId = null;
 
+
+
+  toggleDecorDrawerBtn.addEventListener("click", () => {
+    const isOpen = decorDrawer.style.display === "flex";
+    decorDrawer.style.display = isOpen ? "none" : "flex";
+    toggleDecorDrawerBtn.classList.toggle("active", !isOpen);
+    if (!isOpen) loadDecorCatalog();
+  });
+
+  async function loadDecorCatalog() {
+    try {
+      const res = await fetch("http://localhost:8081/api/saved-products/decor/catalog", {
+        headers: { "Authorization": `Bearer ${authToken}` }
+      });
+      const items = await res.json();
+
+      decorItemsList.innerHTML = items.map((item) => {
+        const imgSrc = item.assetPath
+          ? chrome.runtime.getURL(item.assetPath)
+          : safeUrl(item.imageUrl, "");
+        return `
+          <div class="sa-decor-vitrine-item" draggable="true" data-title="${esc(item.title)}" data-img="${esc(imgSrc)}" title="${esc(item.title)} — Rəfə qoymaq üçün kliklə və ya sürüşdür">
+            ${item.custom ? `<button class="sa-decor-template-del" data-id="${item.id}" title="Vitrindən sil">&times;</button>` : ""}
+            <img src="${esc(imgSrc)}" alt="${esc(item.title)}" />
+            <span>${esc(item.title)}</span>
+          </div>
+        `;
+      }).join("");
+
+      // Vitrindəki aksesuara klikləyəndə birbaşa rəfə qoy
+      decorItemsList.querySelectorAll(".sa-decor-vitrine-item").forEach((el) => {
+        el.addEventListener("click", async (e) => {
+          if (e.target.classList.contains("sa-decor-template-del")) return;
+          await placeDecorOnShelf(el.getAttribute("data-title"), el.getAttribute("data-img"));
+        });
+
+        // Vitrindən birbaşa rəfə sürüşdürmə (Drag)
+        el.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("application/x-sa-decor", JSON.stringify({
+            title: el.getAttribute("data-title"),
+            imageUrl: el.getAttribute("data-img")
+          }));
+        });
+      });
+
+      // İstifadəçinin yüklədiyi şablonu vitrindən silmək
+      decorItemsList.querySelectorAll(".sa-decor-template-del").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const id = btn.getAttribute("data-id");
+          await fetch(`http://localhost:8081/api/saved-products/${id}`, {
+            method: "DELETE",
+            headers: { "Authorization": `Bearer ${authToken}` }
+          });
+          loadDecorCatalog();
+        });
+      });
+    } catch (err) {
+      console.error("Dekor vitrini yüklənərkən xəta:", err);
+    }
+  }
+
+  async function placeDecorOnShelf(title, imageUrl) {
+    await fetch("http://localhost:8081/api/saved-products/decor/place", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${authToken}`
+      },
+      body: JSON.stringify({
+        title,
+        imageUrl,
+        categoryId: currentSelectedCategoryId
+      })
+    });
+    fetchAndDisplaySavedProducts();
+  }
+
+  // İstifadəçinin öz kompüterindən PNG/şəkil yükləməsi (Canvas ilə 160x160 optimallaşdırılır)
+  decorFileInput.addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const customName = prompt("Bu aksesuarın adını yazın (məs: Batman Funko, Kaktus):", file.name.replace(/\.[^/.]+$/, "")) || "Xüsusi Dekor";
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = async () => {
+        const maxSide = 160;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressedPng = canvas.toDataURL("image/png");
+
+        await fetch("http://localhost:8081/api/saved-products/decor/custom", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${authToken}`
+          },
+          body: JSON.stringify({ title: customName, imageUrl: compressedPng })
+        });
+        decorFileInput.value = "";
+        loadDecorCatalog();
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  modeCardsBtn.addEventListener("click", () => {
+    savedViewMode = "CARDS";
+    modeCardsBtn.classList.add("active");
+    modeShelfBtn.classList.remove("active");
+    fetchAndDisplaySavedProducts();
+  });
+
+  modeShelfBtn.addEventListener("click", () => {
+    savedViewMode = "SHELF";
+    modeShelfBtn.classList.add("active");
+    modeCardsBtn.classList.remove("active");
+    fetchAndDisplaySavedProducts();
+  });
   // Tab Keçid Məntiqi
   tabSearch.addEventListener("click", () => {
     tabSearch.classList.add("active");
@@ -507,11 +718,33 @@
 
 
   // Yadda Saxlanılan Məhsulları Status və Kateqoriyaya Uyğun Gətirmək
- // Yadda Saxlanılan Məhsulları Status və Kateqoriyaya Uyğun Gətirmək
   async function fetchAndDisplaySavedProducts() {
-    let url = `http://localhost:8081/api/saved-products?status=${currentStatus}`;
+    // Rəf keçid çubuğunu yalnız "Aldıqlarım" bölməsində göstər
+    if (currentStatus === "PURCHASED") {
+      shelfToggleBar.style.display = "flex";
+      if (savedViewMode === "SHELF") {
+        toggleDecorDrawerBtn.style.display = "inline-block";
+      } else {
+        toggleDecorDrawerBtn.style.display = "none";
+        decorDrawer.style.display = "none";
+        toggleDecorDrawerBtn.classList.remove("active");
+      }
+    } else {
+      shelfToggleBar.style.display = "none";
+      toggleDecorDrawerBtn.style.display = "none";
+      decorDrawer.style.display = "none";
+      toggleDecorDrawerBtn.classList.remove("active");
+      savedViewMode = "CARDS";
+      modeCardsBtn.classList.add("active");
+      modeShelfBtn.classList.remove("active");
+    }
+
+    let url = (currentStatus === "PURCHASED" && savedViewMode === "SHELF")
+      ? `http://localhost:8081/api/saved-products/shelf`
+      : `http://localhost:8081/api/saved-products?status=${currentStatus}`;
+
     if (currentSelectedCategoryId) {
-      url += `&categoryId=${currentSelectedCategoryId}`;
+      url += (url.includes("?") ? "&" : "?") + `categoryId=${currentSelectedCategoryId}`;
     }
 
     try {
@@ -519,7 +752,6 @@
         headers: { "Authorization": `Bearer ${authToken}` }
       });
 
-      // 1. Yalnız dəqiq 401 olduqda tokeni sil (403 və ya digər statuslarda tokeni SİLMƏ)
       if (res.status === 401) {
         console.warn("Sessiya müddəti bitib. Yenidən giriş tələb olunur.");
         chrome.storage.local.remove(["sa_user_token"], () => {
@@ -534,138 +766,390 @@
         return;
       }
 
-      // 2. Mətni oxu və boş olub-olmadığını yoxla
       const text = await res.text();
       if (!text || !text.trim()) {
         savedProductsGrid.innerHTML = `<div class="sa-empty-state">Bu bölmədə məhsul tapılmadı.</div>`;
         return;
       }
 
-      // 3. Təhlükəsiz JSON parse
       const products = JSON.parse(text);
 
       if (!products || !Array.isArray(products) || products.length === 0) {
-        savedProductsGrid.innerHTML = `<div class="sa-empty-state">Bu bölmədə məhsul tapılmadı.</div>`;
+        savedProductsGrid.innerHTML = (currentStatus === "PURCHASED" && savedViewMode === "SHELF")
+          ? `<div class="sa-empty-state">Kitab rəfiniz boşdur. "📋 Kartlar" görünüşündə istədiyiniz kitabın altındakı <b>"📚 Rəfə qoy"</b> düyməsinə basın.</div>`
+          : `<div class="sa-empty-state">Bu bölmədə məhsul tapılmadı.</div>`;
         return;
       }
 
-      savedProductsGrid.innerHTML = products.map((prod) => renderProductCard(prod)).join("");
-
-      // Hadisə dinləyicilərini əlaqələndir
-      attachProductCardEvents();
+      if (currentStatus === "PURCHASED" && savedViewMode === "SHELF") {
+        savedProductsGrid.classList.add("sa-shelf-mode-active");
+        renderBookshelf(products);
+      } else {
+        savedProductsGrid.classList.remove("sa-shelf-mode-active");
+        savedProductsGrid.innerHTML = products.map((prod) => renderProductCard(prod)).join("");
+        attachProductCardEvents();
+      }
     } catch (err) {
       console.error("Yadda saxlanılan məhsullar yüklənərkən xəta:", err);
       savedProductsGrid.innerHTML = `<div class="sa-empty-state">Məhsullar yüklənərkən xəta baş verdi.</div>`;
     }
   }
 
-  // Kart İnterfeysinin Dinamik Hazırlanması (WISHLIST və PURCHASED üçün fərqli görünüş)
-function renderProductCard(prod) {
-  const isPurchased = prod.status === "PURCHASED";
-  
-  // Ulduz reytinqinin hazırlanması (1-5)
-  let starsHtml = "";
-  if (isPurchased) {
-    const rating = prod.rating || 0;
-    starsHtml = `<div class="sa-star-rating" data-id="${prod.id}">`;
-    for (let i = 1; i <= 5; i++) {
-      starsHtml += `<span class="sa-star ${i <= rating ? "active" : ""}" data-value="${i}">★</span>`;
+  function buildShelfBookHtml(item, isHorizontal = false) {
+    // Əgər element Dekor / Aksesuardırsa:
+    if (item.isDecor) {
+      const decorUrl = esc(safeUrl(item.imageUrl, ""));
+      return `
+        <div class="sa-shelf-book sa-shelf-decor-item" draggable="true" data-id="${item.id}" title="${esc(item.customTitle)} — Yerini dəyişmək üçün sürüşdürün">
+          <button class="sa-remove-decor-btn" data-id="${item.id}" title="Rəfdən götür">&times;</button>
+          <img class="sa-shelf-decor-img" src="${decorUrl}" alt="${esc(item.customTitle)}" />
+        </div>
+      `;
     }
-    starsHtml += `</div>`;
+
+    const ratingBadge = item.rating ? `<span class="sa-shelf-book-rating">★ ${item.rating}</span>` : "";
+    const coverUrl = esc(safeUrl(item.imageUrl, chrome.runtime.getURL("images/nebula.jpeg")));
+    const titleAttr = `${esc(item.customTitle)}${item.rating ? ` (★ ${item.rating})` : ""} — Sıralamaq üçün sürüşdürün, rəy üçün klikləyin`;
+
+    if (isHorizontal) {
+      return `
+        <div class="sa-shelf-book sa-book-horizontal" draggable="true" data-id="${item.id}" title="${titleAttr}">
+          <img class="sa-shelf-book-cover" src="${coverUrl}" alt="${esc(item.customTitle)}" referrerpolicy="no-referrer" />
+          <span class="sa-hbook-spine-title">${esc(item.customTitle)}</span>
+          ${ratingBadge}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="sa-shelf-book sa-book-upright" draggable="true" data-id="${item.id}" title="${titleAttr}">
+        ${ratingBadge}
+        <img class="sa-shelf-book-cover" src="${coverUrl}" alt="${esc(item.customTitle)}" referrerpolicy="no-referrer" />
+      </div>
+    `;
   }
 
-  return `
-    <div class="sa-saved-card" data-id="${prod.id}">
-      <button class="sa-delete-saved-btn" data-id="${prod.id}" title="Sil">&times;</button>
-      <img src="${esc(safeUrl(prod.imageUrl, ""))}" alt="${esc(prod.customTitle)}" referrerpolicy="no-referrer"/>
-      <div class="sa-saved-card-body">
-        <div class="sa-saved-card-title">${esc(prod.customTitle)}</div>
-        ${prod.price ? `<div class="sa-saved-card-price">🏷️ ${esc(prod.price)} AZN</div>` : ""}
-        <span class="sa-saved-card-badge">${esc(prod.categoryName || "Ümumi")}</span>
-        
-        ${!isPurchased ? `
-          ${prod.note ? `<div class="sa-saved-card-note"><b>Niyə almaq istəyirəm:</b> ${esc(prod.note)}</div>` : ""}
-          <button class="sa-mark-purchased-btn" data-id="${prod.id}">✅ Aldım (Qeydlərə keçir)</button>
-        ` : `
-          ${starsHtml}${prod.tags ? `<div class="sa-tags-wrapper"><span class="sa-tag-badge">${esc(prod.tags)}</span></div>` : ""}
-          <textarea class="sa-card-review-input" placeholder="Məhsul haqqında şəxsi rəyiniz...">${esc(prod.userReview || "")}</textarea>
-          <input type="text" class="sa-card-tags-input" placeholder="#Bəyəndiklərim, #TövsiyəEdirəm" value="${esc(prod.tags || "")}" />
-          <div class="sa-card-review-actions">
-            <button class="sa-save-review-btn" data-id="${prod.id}">💾 Qeydi Yadda Saxla</button>
-          </div>
-        `}
-        <a href="${esc(safeUrl(prod.sourceUrl, "#"))}" target="_blank" rel="noopener noreferrer" class="sa-card-link">Səhifəyə Keç ➔</a>
-      </div>
-    </div>
-  `;
-}
+  function renderBookshelf(items) {
+    const chunkSize = 5;
+    let rowsHtml = `<div class="sa-bookshelf-wrapper">`;
 
-// Kart üzərindəki düymələrin (Aldım, Qeydi Yadda Saxla, Ulduz seçimi, Sil) hadisələri
-function attachProductCardEvents() {
-  // Silmə
-  document.querySelectorAll(".sa-delete-saved-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const id = e.target.getAttribute("data-id");
-      if (confirm("Bu məhsulu silmək istəyirsiniz?")) {
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const rowItems = items.slice(i, i + chunkSize);
+      rowsHtml += `<div class="sa-shelf-row"><div class="sa-shelf-items">`;
+
+      // Yalnız ardıcıl 2 kitab varsa üfüqi stack düzəlt, dekorları həmişə dik qoy
+      let idx = 0;
+      let stackedOnce = false;
+      while (idx < rowItems.length) {
+        const curr = rowItems[idx];
+        const next = rowItems[idx + 1];
+        if (!stackedOnce && idx > 0 && !curr.isDecor && next && !next.isDecor) {
+          rowsHtml += `<div class="sa-shelf-stack">`;
+          rowsHtml += buildShelfBookHtml(curr, true);
+          rowsHtml += buildShelfBookHtml(next, true);
+          rowsHtml += `</div>`;
+          stackedOnce = true;
+          idx += 2;
+        } else {
+          rowsHtml += buildShelfBookHtml(curr, false);
+          idx += 1;
+        }
+      }
+
+      rowsHtml += `</div><div class="sa-wooden-plank"></div></div>`;
+    }
+
+    rowsHtml += `</div>`;
+    savedProductsGrid.innerHTML = rowsHtml;
+
+    // Rəfə vitrindən birbaşa sürüşdürüb atma (Drop) dəstəyi
+    savedProductsGrid.ondragover = (e) => e.preventDefault();
+    savedProductsGrid.ondrop = async (e) => {
+      const rawDecor = e.dataTransfer.getData("application/x-sa-decor");
+      if (rawDecor) {
+        e.preventDefault();
+        const parsed = JSON.parse(rawDecor);
+        await placeDecorOnShelf(parsed.title, parsed.imageUrl);
+      }
+    };
+
+    // Rəfdəki dekorun üzərindəki "×" düyməsi
+    document.querySelectorAll(".sa-remove-decor-btn").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute("data-id");
         await fetch(`http://localhost:8081/api/saved-products/${id}`, {
           method: "DELETE",
           headers: { "Authorization": `Bearer ${authToken}` }
         });
         fetchAndDisplaySavedProducts();
-      }
-    });
-  });
-
-  // "Aldım" düyməsinə kliklədikdə (WISHLIST -> PURCHASED)
-  document.querySelectorAll(".sa-mark-purchased-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const id = e.target.getAttribute("data-id");
-      await fetch(`http://localhost:8081/api/saved-products/${id}/status?status=PURCHASED`, {
-        method: "PATCH",
-        headers: { "Authorization": `Bearer ${authToken}` }
       });
-      fetchAndDisplaySavedProducts();
     });
-  });
 
-  // Ulduz seçimi (1-5)
-  document.querySelectorAll(".sa-star").forEach((star) => {
+    attachShelfEvents(items);
+  }
+
+  // Rəfdəki kitabların Drag & Drop sıralaması və Kliklə Modal açılması
+  function attachShelfEvents(books) {
+    let draggedBookId = null;
+
+    document.querySelectorAll(".sa-shelf-book").forEach((bookEl) => {
+      // Sürüşdürmə başladı
+      bookEl.addEventListener("dragstart", (e) => {
+        draggedBookId = bookEl.getAttribute("data-id");
+        bookEl.classList.add("sa-book-dragging");
+        e.dataTransfer.effectAllowed = "move";
+      });
+
+      bookEl.addEventListener("dragend", () => {
+        bookEl.classList.remove("sa-book-dragging");
+        document.querySelectorAll(".sa-shelf-book").forEach((el) => el.classList.remove("sa-book-drag-over"));
+      });
+
+      bookEl.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        bookEl.classList.add("sa-book-drag-over");
+      });
+
+      bookEl.addEventListener("dragleave", () => {
+        bookEl.classList.remove("sa-book-drag-over");
+      });
+
+      // Kitabı başqa kitabın üzərinə buraxanda yerlərini dəyiş və bazaya yaz
+      bookEl.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        bookEl.classList.remove("sa-book-drag-over");
+        const targetBookId = bookEl.getAttribute("data-id");
+        if (!draggedBookId || draggedBookId === targetBookId) return;
+
+        const currentIds = Array.from(document.querySelectorAll(".sa-shelf-book"))
+          .map((el) => Number(el.getAttribute("data-id")));
+
+        const fromIdx = currentIds.indexOf(Number(draggedBookId));
+        const toIdx = currentIds.indexOf(Number(targetBookId));
+        if (fromIdx === -1 || toIdx === -1) return;
+
+        currentIds.splice(fromIdx, 1);
+        currentIds.splice(toIdx, 0, Number(draggedBookId));
+
+        await fetch("http://localhost:8081/api/saved-products/shelf/reorder", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${authToken}`
+          },
+          body: JSON.stringify(currentIds)
+        });
+
+        fetchAndDisplaySavedProducts();
+      });
+
+      // Kitabın üzərinə kliklədikdə Qiymətləndirmə Modalını aç (dekorlar üçün açılmasın)
+      bookEl.addEventListener("click", () => {
+        const id = Number(bookEl.getAttribute("data-id"));
+        const book = books.find((b) => b.id === id);
+        if (book && !book.isDecor) openBookModal(book);
+      });
+    });
+  }
+
+  // Kitab Qiymətləndirmə Modalı Məntiqi
+  const bookModalOverlay = document.getElementById("sa-book-modal-overlay");
+  const modalBookImg = document.getElementById("sa-modal-book-img");
+  const modalBookTitle = document.getElementById("sa-modal-book-title");
+  const modalStarRating = document.getElementById("sa-modal-star-rating");
+  const modalReviewInput = document.getElementById("sa-modal-review-input");
+  const modalTagsInput = document.getElementById("sa-modal-tags-input");
+  const modalSaveBtn = document.getElementById("sa-modal-save-btn");
+  const modalRemoveShelfBtn = document.getElementById("sa-modal-remove-shelf-btn");
+  const modalCloseBtn = document.getElementById("sa-modal-close-btn");
+  let activeModalBookId = null;
+
+  function openBookModal(book) {
+    activeModalBookId = book.id;
+    modalBookImg.src = safeUrl(book.imageUrl, chrome.runtime.getURL("images/nebula.jpeg"));
+    modalBookTitle.textContent = book.customTitle;
+    modalReviewInput.value = book.userReview || "";
+    modalTagsInput.value = book.tags || "";
+
+    const rating = book.rating || 0;
+    modalStarRating.setAttribute("data-selected-rating", rating);
+    modalStarRating.querySelectorAll(".sa-star").forEach((s, idx) => {
+      if (idx < rating) s.classList.add("active");
+      else s.classList.remove("active");
+    });
+
+    bookModalOverlay.style.display = "flex";
+  }
+
+  modalCloseBtn.addEventListener("click", () => {
+    bookModalOverlay.style.display = "none";
+  });
+  modalStarRating.querySelectorAll(".sa-star").forEach((star) => {
     star.addEventListener("click", (e) => {
-      const parent = e.target.closest(".sa-star-rating");
       const val = parseInt(e.target.getAttribute("data-value"));
-      parent.querySelectorAll(".sa-star").forEach((s, idx) => {
+      modalStarRating.querySelectorAll(".sa-star").forEach((s, idx) => {
         if (idx < val) s.classList.add("active");
         else s.classList.remove("active");
       });
-      parent.setAttribute("data-selected-rating", val);
+      modalStarRating.setAttribute("data-selected-rating", val);
     });
   });
 
-  // Rəy və Təqləri Saxlamaq
-  document.querySelectorAll(".sa-save-review-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const card = e.target.closest(".sa-saved-card");
-      const id = e.target.getAttribute("data-id");
-      const reviewText = card.querySelector(".sa-card-review-input").value.trim();
-      const tagsText = card.querySelector(".sa-card-tags-input").value.trim();
-      const ratingEl = card.querySelector(".sa-star-rating");
-      const ratingVal = ratingEl ? ratingEl.getAttribute("data-selected-rating") : null;
+  modalSaveBtn.addEventListener("click", async () => {
+    if (!activeModalBookId) return;
+    const ratingVal = modalStarRating.getAttribute("data-selected-rating");
+    const reviewText = modalReviewInput.value.trim();
+    const tagsText = modalTagsInput.value.trim();
 
-      let queryParams = [];
-      if (ratingVal) queryParams.push(`rating=${ratingVal}`);
-      if (reviewText) queryParams.push(`userReview=${encodeURIComponent(reviewText)}`);
-      if (tagsText) queryParams.push(`tags=${encodeURIComponent(tagsText)}`);
+    let queryParams = [];
+    if (ratingVal && Number(ratingVal) > 0) queryParams.push(`rating=${ratingVal}`);
+    queryParams.push(`userReview=${encodeURIComponent(reviewText)}`);
+    queryParams.push(`tags=${encodeURIComponent(tagsText)}`);
 
-      await fetch(`http://localhost:8081/api/saved-products/${id}/review?${queryParams.join("&")}`, {
-        method: "PUT",
-        headers: { "Authorization": `Bearer ${authToken}` }
+    await fetch(`http://localhost:8081/api/saved-products/${activeModalBookId}/review?${queryParams.join("&")}`, {
+      method: "PUT",
+      headers: { "Authorization": `Bearer ${authToken}` }
+    });
+
+    bookModalOverlay.style.display = "none";
+    fetchAndDisplaySavedProducts();
+  });
+
+  modalRemoveShelfBtn.addEventListener("click", async () => {
+    if (!activeModalBookId) return;
+    await fetch(`http://localhost:8081/api/saved-products/${activeModalBookId}/shelf?onShelf=false`, {
+      method: "PATCH",
+      headers: { "Authorization": `Bearer ${authToken}` }
+    });
+    bookModalOverlay.style.display = "none";
+    fetchAndDisplaySavedProducts();
+  });
+
+  // Kart İnterfeysinin Dinamik Hazırlanması (WISHLIST və PURCHASED üçün fərqli görünüş)
+  function renderProductCard(prod) {
+    const isPurchased = prod.status === "PURCHASED";
+    const isOnShelf = Boolean(prod.onShelf);
+
+    let starsHtml = "";
+    if (isPurchased) {
+      const rating = prod.rating || 0;
+      starsHtml = `<div class="sa-star-rating" data-id="${prod.id}">`;
+      for (let i = 1; i <= 5; i++) {
+        starsHtml += `<span class="sa-star ${i <= rating ? "active" : ""}" data-value="${i}">★</span>`;
+      }
+      starsHtml += `</div>`;
+    }
+
+    return `
+      <div class="sa-saved-card" data-id="${prod.id}">
+        <button class="sa-delete-saved-btn" data-id="${prod.id}" title="Sil">&times;</button>
+        <img src="${esc(safeUrl(prod.imageUrl, ""))}" alt="${esc(prod.customTitle)}" referrerpolicy="no-referrer"/>
+        <div class="sa-saved-card-body">
+          <div class="sa-saved-card-title">${esc(prod.customTitle)}</div>
+          ${prod.price ? `<div class="sa-saved-card-price">🏷️ ${esc(prod.price)} AZN</div>` : ""}
+          <span class="sa-saved-card-badge">${esc(prod.categoryName || "Ümumi")}</span>
+          
+          ${!isPurchased ? `
+            ${prod.note ? `<div class="sa-saved-card-note"><b>Niyə almaq istəyirəm:</b> ${esc(prod.note)}</div>` : ""}
+            <button class="sa-mark-purchased-btn" data-id="${prod.id}">✅ Aldım (Qeydlərə keçir)</button>
+          ` : `
+            <button class="sa-shelf-toggle-btn ${isOnShelf ? "in-shelf" : ""}" data-id="${prod.id}" data-onshelf="${isOnShelf}">
+              ${isOnShelf ? "✅ Kitab Rəfindədir (Çıxar)" : "📚 Kitab Rəfinə Qoy"}
+            </button>
+            ${starsHtml}${prod.tags ? `<div class="sa-tags-wrapper"><span class="sa-tag-badge">${esc(prod.tags)}</span></div>` : ""}
+            <textarea class="sa-card-review-input" placeholder="Məhsul haqqında şəxsi rəyiniz...">${esc(prod.userReview || "")}</textarea>
+            <input type="text" class="sa-card-tags-input" placeholder="#Bəyəndiklərim, #TövsiyəEdirəm" value="${esc(prod.tags || "")}" />
+            <div class="sa-card-review-actions">
+              <button class="sa-save-review-btn" data-id="${prod.id}">💾 Qeydi Yadda Saxla</button>
+            </div>
+          `}
+          <a href="${esc(safeUrl(prod.sourceUrl, "#"))}" target="_blank" rel="noopener noreferrer" class="sa-card-link">Səhifəyə Keç ➔</a>
+        </div>
+      </div>
+    `;
+
+  }
+
+  // Kart üzərindəki düymələrin hadisələri
+  function attachProductCardEvents() {
+    // Silmə
+    document.querySelectorAll(".sa-delete-saved-btn").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const id = e.target.getAttribute("data-id");
+        if (confirm("Bu məhsulu silmək istəyirsiniz?")) {
+          await fetch(`http://localhost:8081/api/saved-products/${id}`, {
+            method: "DELETE",
+            headers: { "Authorization": `Bearer ${authToken}` }
+          });
+          fetchAndDisplaySavedProducts();
+        }
       });
-      alert("Şəxsi qeydiniz uğurla yadda saxlanıldı!");
-      fetchAndDisplaySavedProducts();
     });
-  });
-}
-  // Məhsulu Bazaya (Java Spring Boot-a) Saxlayan "Yadda Saxla" Klik Hadisəsi
+
+    // "Aldım" düyməsinə kliklədikdə (WISHLIST -> PURCHASED)
+    document.querySelectorAll(".sa-mark-purchased-btn").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const id = e.target.getAttribute("data-id");
+        await fetch(`http://localhost:8081/api/saved-products/${id}/status?status=PURCHASED`, {
+          method: "PATCH",
+          headers: { "Authorization": `Bearer ${authToken}` }
+        });
+        fetchAndDisplaySavedProducts();
+      });
+    });
+
+    // "Kitab Rəfinə Qoy / Çıxar" düyməsi
+    document.querySelectorAll(".sa-shelf-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const id = e.target.getAttribute("data-id");
+        const currentOnShelf = e.target.getAttribute("data-onshelf") === "true";
+        await fetch(`http://localhost:8081/api/saved-products/${id}/shelf?onShelf=${!currentOnShelf}`, {
+          method: "PATCH",
+          headers: { "Authorization": `Bearer ${authToken}` }
+        });
+        fetchAndDisplaySavedProducts();
+      });
+    });
+
+    // Ulduz seçimi (1-5) — həm kartlarda, həm də modalda işləyir
+    document.querySelectorAll(".sa-star").forEach((star) => {
+      star.addEventListener("click", (e) => {
+        const parent = e.target.closest(".sa-star-rating");
+        const val = parseInt(e.target.getAttribute("data-value"));
+        parent.querySelectorAll(".sa-star").forEach((s, idx) => {
+          if (idx < val) s.classList.add("active");
+          else s.classList.remove("active");
+        });
+        parent.setAttribute("data-selected-rating", val);
+      });
+    });
+
+    // Rəy və Təqləri Saxlamaq
+    document.querySelectorAll(".sa-save-review-btn").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const card = e.target.closest(".sa-saved-card");
+        const id = e.target.getAttribute("data-id");
+        const reviewText = card.querySelector(".sa-card-review-input").value.trim();
+        const tagsText = card.querySelector(".sa-card-tags-input").value.trim();
+        const ratingEl = card.querySelector(".sa-star-rating");
+        const ratingVal = ratingEl ? ratingEl.getAttribute("data-selected-rating") : null;
+
+        let queryParams = [];
+        if (ratingVal) queryParams.push(`rating=${ratingVal}`);
+        if (reviewText) queryParams.push(`userReview=${encodeURIComponent(reviewText)}`);
+        if (tagsText) queryParams.push(`tags=${encodeURIComponent(tagsText)}`);
+
+        await fetch(`http://localhost:8081/api/saved-products/${id}/review?${queryParams.join("&")}`, {
+          method: "PUT",
+          headers: { "Authorization": `Bearer ${authToken}` }
+        });
+        alert("Şəxsi qeydiniz uğurla yadda saxlanıldı!");
+        fetchAndDisplaySavedProducts();
+      });
+    });
+  }
+
   // Məhsulu Bazaya (Java Spring Boot-a) Saxlayan "Yadda Saxla" Klik Hadisəsi
   dropSaveBtn.addEventListener("click", async () => {
     const title = previewTitle.value.trim();
@@ -948,6 +1432,8 @@ function attachProductCardEvents() {
   });
 
   chatWindow.addEventListener("drop", (e) => {
+    if (e.dataTransfer.types.includes("application/x-sa-decor")) return;
+    e.preventDefault();
     e.preventDefault();
     e.stopPropagation();
     chatWindow.classList.remove("sa-drag-over");
