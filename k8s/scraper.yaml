@@ -1,0 +1,77 @@
+﻿apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: python-scraper
+  namespace: shopping
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: python-scraper
+  template:
+    metadata:
+      labels:
+        app: python-scraper
+    spec:
+      containers:
+        - name: scraper
+          image: shopping-advisor-scraper:v1
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: shopping-config
+          env:
+            - name: SCRAPER_HEADFUL
+              value: "0"
+          startupProbe:
+            httpGet:
+              path: /
+              port: 8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1536Mi"
+              cpu: "1000m"
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: python-service
+  namespace: shopping
+spec:
+  type: ClusterIP
+  selector:
+    app: python-scraper
+  ports:
+    - port: 8000
+      targetPort: 8000

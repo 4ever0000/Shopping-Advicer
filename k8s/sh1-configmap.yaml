@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shopping-config
+  namespace: shopping
+data:
+  POSTGRES_DB: "shopping_advisor_db"
+  POSTGRES_USER: "Overlook"
+  DB_NAME: "shopping_advisor_db"
+  DB_USER: "Overlook"
+  DB_HOST: "postgres-service"
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-service:5432/shopping_advisor_db"
+  SPRING_DATASOURCE_USERNAME: "Overlook"
+  SPRING_DATA_REDIS_HOST: "redis-service"
+  SPRING_DATA_REDIS_PORT: "6379"
+  PYTHON_SERVICE_URL: "http://python-service:8000"
+  SCRAPER_HEADFUL: "1"
+  SCRAPER_PLATFORM_TIMEOUT: "28"
+  SCRAPER_BLOCK_COOLDOWN: "0"
